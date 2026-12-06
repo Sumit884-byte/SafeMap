@@ -1,0 +1,7 @@
+.vercel
+scripts/.cache
+video/.venv
+node_modules/
+dist/
+.npmcache/
+.DS_Store

@@ -1,0 +1,603 @@
+<!DOCTYPE html>
+<html lang="en" dir="ltr">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>SafeMap</title>
+  <meta name="description" content="Women's safety map for anywhere in the world: local emergency numbers, nearby police and hospitals, an SOS alarm and location sharing, community reports, and detailed crime data for India.">
+
+  <!-- App Icon / Favicon -->
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg">
+  <link rel="apple-touch-icon" href="/favicon.svg">
+
+  <!-- Fonts: Inter & Outfit (Latin), Noto Sans Devanagari & Arabic for Hindi and Arabic -->
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=Outfit:wght@500;600;700;800&family=Noto+Sans+Devanagari:wght@400;600;700&family=Noto+Sans+Arabic:wght@400;600;700&display=swap" rel="stylesheet">
+
+  <!-- Leaflet CSS -->
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin=""/>
+
+  <!-- Main Stylesheet -->
+  <link rel="stylesheet" href="/src/style.css">
+</head>
+<body class="dark-theme">
+  <!-- Top Application Bar -->
+  <header class="app-header">
+    <div class="header-brand">
+      <div class="brand-shield">
+        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>
+          <path d="m9 12 2 2 4-4"/>
+        </svg>
+      </div>
+      <div class="brand-text">
+        <h1 class="brand-title">SafeMap</h1>
+        <p class="brand-sub" data-i18n="app.tagline">Women's safety map</p>
+      </div>
+      <!-- Mobile-only SOS pin: always visible on brand row -->
+      <button class="mobile-sos-pin" id="btnEmergencySOSMobile" data-i18n-title="sos.title">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
+          <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/>
+        </svg>
+        <span>SOS</span>
+      </button>
+    </div>
+
+    <!-- Live Vigilance Status Pill -->
+    <div class="night-vigilance-status" id="vigilanceStatusPill">
+      <span class="status-indicator-dot"></span>
+      <span class="status-text" id="statusTimeLabel"></span>
+    </div>
+
+    <!-- Action Bar Buttons -->
+    <div class="header-actions">
+      <!-- Mobile-only compact vigilance pill (shown in scrollable action strip on phones) -->
+      <div class="mobile-vigilance-pill" id="mobileVigilancePill">
+        <span class="status-indicator-dot"></span>
+        <span class="status-text" id="mobileStatusTimeLabel"></span>
+      </div>
+
+      <!-- Language switcher -->
+      <label class="lang-switcher" data-i18n-title="header.language">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <circle cx="12" cy="12" r="10"/><path d="M2 12h20"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/>
+        </svg>
+        <select id="languageSelect" class="lang-select"></select>
+      </label>
+
+      <!-- Report an unsafe spot -->
+      <button class="btn btn-outline" id="btnOpenReport" data-i18n-title="report.title">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <path d="M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1z"/><line x1="4" y1="22" x2="4" y2="15"/>
+        </svg>
+        <span data-i18n="header.report">Report</span>
+      </button>
+
+      <!-- Route Inspector Button (India data) -->
+      <button class="btn btn-outline" id="btnOpenRouteInspector" data-i18n-title="routes.title">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <circle cx="6" cy="19" r="3"/><path d="M9 19h8.5a4.5 4.5 0 0 0 0-9H10a4 4 0 0 1 0-8h7.5"/><circle cx="18" cy="5" r="3"/>
+        </svg>
+        <span data-i18n="header.routes">Routes</span>
+      </button>
+
+      <!-- Data Analytics / Compare Button (India data) -->
+      <button class="btn btn-outline" id="btnOpenAnalytics" data-i18n-title="analytics.title">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <path d="M3 3v18h18"/><path d="m19 9-5 5-4-4-3 3"/>
+        </svg>
+        <span data-i18n="header.data">Data</span>
+      </button>
+
+      <!-- Emergency SOS — desktop/tablet only (mobile uses pinned button above) -->
+      <button class="btn btn-emergency mobile-sos-hidden" id="btnEmergencySOS" data-i18n-title="sos.title">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
+          <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/>
+        </svg>
+        <span id="sosBtnLabel">SOS</span>
+      </button>
+    </div>
+  </header>
+
+  <!-- Main Map Container -->
+  <main class="map-viewport">
+    <div id="map" dir="ltr"></div>
+
+    <!-- Banner shown while the user is picking a spot on the map -->
+    <div class="pick-mode-banner" id="pickModeBanner" style="display: none;">
+      <span data-i18n="report.pickHint">Tap the map where the problem is</span>
+      <button class="btn btn-outline" id="btnCancelPick" data-i18n="common.cancel">Cancel</button>
+    </div>
+
+    <!-- Floating Expand Sidebar Button (Shown when sidebar is collapsed) -->
+    <button class="sidebar-floating-expand-btn" id="sidebarExpandBtn" data-i18n-title="sidebar.show" style="display: none;">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+        <polyline points="9 18 15 12 9 6"></polyline>
+      </svg>
+      <span data-i18n="sidebar.expand">Search &amp; filters</span>
+    </button>
+
+    <!-- Floating Left Control Panel (Collapsible & Glassmorphic) -->
+    <aside class="sidebar-panel" id="sidebarPanel">
+      <div class="sidebar-header">
+        <div class="search-box">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#94a3b8" stroke-width="2">
+            <circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/>
+          </svg>
+          <input type="text" id="searchInput" data-i18n-placeholder="search.placeholder" placeholder="Search any place" autocomplete="off">
+          <button class="clear-search-btn" id="clearSearchBtn" style="display:none;">&times;</button>
+        </div>
+        <button class="sidebar-collapse-btn" id="sidebarToggleBtn" data-i18n-title="sidebar.hide">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <polyline points="15 18 9 12 15 6"></polyline>
+          </svg>
+        </button>
+      </div>
+
+      <!-- Autocomplete Dropdown List -->
+      <div class="search-results-dropdown" id="searchResultsDropdown" style="display: none;"></div>
+
+      <!-- Quick Filter Pills -->
+      <div class="quick-filter-bar">
+        <button class="filter-chip active" data-filter="all" data-i18n="filter.all">All</button>
+        <button class="filter-chip" data-filter="worldIndex" data-i18n="filter.worldIndex">Safety index</button>
+        <button class="filter-chip" data-filter="nearby" data-i18n="filter.nearby">Police &amp; hospitals</button>
+        <button class="filter-chip" data-filter="audit" data-i18n="filter.audit">Street audit</button>
+        <button class="filter-chip" data-filter="lighting" data-i18n="filter.lighting">Street lighting</button>
+        <button class="filter-chip" data-filter="crime" data-i18n="filter.crime">Reported crime</button>
+        <button class="filter-chip" data-filter="crowdsourced" data-i18n="filter.reports">Community reports</button>
+        <button class="filter-chip india-only" data-filter="hotspots" data-i18n="filter.hotspots">Road hotspots</button>
+        <button class="filter-chip india-only" data-filter="metros" data-i18n="filter.metros">Metros</button>
+        <button class="filter-chip india-only" data-filter="infrastructure" data-i18n="filter.infrastructure">Police booths</button>
+        <button class="filter-chip india-only" data-filter="darkspots" data-i18n="filter.darkspots">Dark spots</button>
+        <button class="filter-chip india-only" data-filter="states" data-i18n="filter.states">States</button>
+      </div>
+
+      <!-- Active Entity Details Section -->
+      <div class="entity-detail-container" id="entityDetailContainer">
+        <!-- Default State / Welcome Overview -->
+        <div class="default-overview-card" id="defaultOverviewCard">
+
+          <!-- Global: works in every country -->
+          <section class="country-card" id="countryCard">
+            <div class="overview-header-row">
+              <div class="national-tag" id="countryNameLabel"></div>
+              <select id="countrySelect" class="form-select country-select" data-i18n-title="country.change"></select>
+            </div>
+            <div class="emergency-numbers" id="countryNumbers"></div>
+            <p class="numbers-note" id="countryNumbersNote"></p>
+            <div class="quick-actions-row">
+              <button class="btn btn-outline" id="btnLocateMe">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/><circle cx="12" cy="12" r="8"/></svg>
+                <span data-i18n="actions.locate">My location</span>
+              </button>
+              <button class="btn btn-outline" id="btnNearbyHelp">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+                <span data-i18n="actions.nearby">Nearby help</span>
+              </button>
+              <button class="btn btn-outline" id="btnAudit">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 11l2 2 4-4"/><path d="M21 12c0 5-4 9-9 9s-9-4-9-9 4-9 9-9c2 0 3.9.6 5.4 1.7"/></svg>
+                <span data-i18n="actions.audit">Street safety audit</span>
+              </button>
+              <button class="btn btn-outline" id="btnLighting">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 18h6"/><path d="M10 22h4"/><path d="M12 2a7 7 0 0 0-4 12.7V17h8v-2.3A7 7 0 0 0 12 2z"/></svg>
+                <span data-i18n="actions.lighting">Street lighting</span>
+              </button>
+              <button class="btn btn-outline" id="btnCrime">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+                <span data-i18n="actions.crime">Reported crime</span>
+              </button>
+              <button class="btn btn-outline" id="btnReportSpot">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1z"/><line x1="4" y1="22" x2="4" y2="15"/></svg>
+                <span data-i18n="actions.report">Report a spot</span>
+              </button>
+            </div>
+            <div id="countryProfile"></div>
+          </section>
+
+          <!-- Teaser shown outside India -->
+          <button class="india-teaser" id="btnExploreIndia" type="button">
+            <span class="india-teaser-title" data-i18n="india.teaserTitle">Detailed data: India</span>
+            <span class="india-teaser-text" data-i18n="india.teaserText">City crime rates, road hotspots, police booths and dark spots from official sources.</span>
+          </button>
+
+          <!-- India: detailed official data -->
+          <section class="india-deep-section" id="indiaDeepSection">
+            <div class="overview-header-row">
+              <div class="national-tag" data-i18n="india.heading">India in detail</div>
+              <span class="report-year">NCRB 2023–24</span>
+            </div>
+
+            <div class="metric-grid-compact">
+              <div class="metric-box">
+                <span class="metric-label" data-i18n="metric.crimeRate">Crime rate</span>
+                <span class="metric-value" id="ovCrimeRate"></span>
+                <span class="metric-note" data-i18n="metric.perLakhWomen">Per lakh women</span>
+              </div>
+              <div class="metric-box">
+                <span class="metric-label" data-i18n="metric.assault">Assault cases</span>
+                <span class="metric-value" id="ovAssault"></span>
+                <span class="metric-note">Sec 354 IPC / BNS 74</span>
+              </div>
+              <div class="metric-box">
+                <span class="metric-label" data-i18n="metric.stalking">Stalking cases</span>
+                <span class="metric-value" id="ovStalking"></span>
+                <span class="metric-note">Sec 354D IPC / BNS 78</span>
+              </div>
+              <div class="metric-box">
+                <span class="metric-label" data-i18n="metric.chargesheet">Chargesheet rate</span>
+                <span class="metric-value" id="ovChargesheet"></span>
+                <span class="metric-note" data-i18n="metric.chargesheetNote">Cases sent to court</span>
+              </div>
+            </div>
+
+            <details class="data-disclaimer-card" id="disclaimerCard">
+              <summary class="disclaimer-header">
+                <span class="disclaimer-title" data-i18n="sources.title">Data sources</span>
+                <svg class="disclaimer-chevron" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+                  <polyline points="6 9 12 15 18 9"/>
+                </svg>
+              </summary>
+              <div class="disclaimer-body">
+                <p data-i18n="sources.india">India: NCRB records for 2023–24 and MHA audits for 2024–25.</p>
+                <ul>
+                  <li><b>NCRB:</b> <i>"Crime in India"</i> Annual Reports (Table 3A &amp; State/UT Statistics), National Crime Records Bureau, Ministry of Home Affairs (MHA), Govt. of India.</li>
+                  <li><b>MHA Safe City Project:</b> Nirbhaya Fund Phase-I infrastructure audits across 8 Megacities.</li>
+                  <li><b>ERSS 112 &amp; Street Audits:</b> Emergency Response Support System benchmarks and unlit dark spot surveys (&lt;5 Lux).</li>
+                </ul>
+                <p data-i18n="sources.wps">Countries: Women, Peace and Security Index 2025 (Georgetown Institute), including Gallup's question on feeling safe walking alone at night.</p>
+                <p data-i18n="sources.crime">Reported crime: official open police data where published (England, Wales and Northern Ireland; Chicago; San Francisco).</p>
+                <p data-i18n="sources.audit">Street safety audit: shops, services, cameras, transit and footpaths from OpenStreetMap, with opening hours as mapped.</p>
+                <p data-i18n="sources.global">Worldwide: police stations and hospitals from OpenStreetMap; place search by Photon. Emergency numbers are checked by hand but can change.</p>
+                <p class="disclaimer-note" data-i18n="sources.note">For reference only. In an emergency, call your local emergency number.</p>
+              </div>
+            </details>
+
+            <!-- Featured Major Cities Fast Jump (Pan-India Zones) -->
+            <div class="fast-jump-section">
+              <div class="zone-group">
+                <span class="zone-label" data-i18n="zone.north">North</span>
+                <div class="city-chips-grid">
+                  <button class="city-jump-btn" data-city-id="delhi">Delhi NCT</button>
+                  <button class="city-jump-btn" data-city-id="jaipur">Jaipur</button>
+                  <button class="city-jump-btn" data-city-id="lucknow">Lucknow</button>
+                  <button class="city-jump-btn" data-city-id="kanpur">Kanpur</button>
+                  <button class="city-jump-btn" data-city-id="ghaziabad">Ghaziabad</button>
+                </div>
+              </div>
+
+              <div class="zone-group">
+                <span class="zone-label" data-i18n="zone.west">West</span>
+                <div class="city-chips-grid">
+                  <button class="city-jump-btn" data-city-id="mumbai">Mumbai</button>
+                  <button class="city-jump-btn" data-city-id="pune">Pune</button>
+                  <button class="city-jump-btn" data-city-id="ahmedabad">Ahmedabad</button>
+                  <button class="city-jump-btn" data-city-id="surat">Surat</button>
+                  <button class="city-jump-btn" data-city-id="nagpur">Nagpur</button>
+                </div>
+              </div>
+
+              <div class="zone-group">
+                <span class="zone-label" data-i18n="zone.south">South</span>
+                <div class="city-chips-grid">
+                  <button class="city-jump-btn" data-city-id="bengaluru">Bengaluru</button>
+                  <button class="city-jump-btn" data-city-id="hyderabad">Hyderabad</button>
+                  <button class="city-jump-btn" data-city-id="chennai">Chennai</button>
+                  <button class="city-jump-btn" data-city-id="kochi">Kochi</button>
+                  <button class="city-jump-btn" data-city-id="coimbatore">Coimbatore</button>
+                </div>
+              </div>
+
+              <div class="zone-group">
+                <span class="zone-label" data-i18n="zone.eastCentral">East &amp; Central</span>
+                <div class="city-chips-grid">
+                  <button class="city-jump-btn" data-city-id="kolkata">Kolkata</button>
+                  <button class="city-jump-btn" data-city-id="patna">Patna</button>
+                  <button class="city-jump-btn" data-city-id="indore">Indore</button>
+                  <button class="city-jump-btn" data-city-id="bhopal">Bhopal</button>
+                </div>
+              </div>
+            </div>
+          </section>
+        </div>
+
+        <!-- Dynamic Entity View (Populated via JS) -->
+        <div class="active-entity-view" id="activeEntityView" style="display: none;"></div>
+      </div>
+    </aside>
+
+    <!-- Floating Map Controls (Top Right) -->
+    <div class="floating-map-tools">
+      <!-- Tile Theme Switcher -->
+      <div class="tile-switcher-group">
+        <button class="map-tool-btn active" id="btnThemeDark" data-i18n="map.dark">Dark</button>
+        <button class="map-tool-btn" id="btnThemeVoyager" data-i18n="map.streets">Streets</button>
+        <button class="map-tool-btn" id="btnThemeSatellite" data-i18n="map.satellite">Satellite</button>
+      </div>
+
+      <!-- Back to the selected country -->
+      <button class="map-tool-btn circle" id="btnResetView" data-i18n-title="map.resetView">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <circle cx="12" cy="12" r="10"/><path d="m10 15 5-3-5-3v6Z"/>
+        </svg>
+      </button>
+    </div>
+
+    <!-- Map Legend Bar (Bottom Left) -->
+    <div class="map-legend-bar">
+      <div class="legend-item legend-scale" data-i18n-title="wps.feelSafe">
+        <span class="legend-scale-bar"></span> <span data-i18n="legend.feelSafe">Women who feel safe at night</span>
+      </div>
+      <div class="legend-item"><span class="legend-line lit"></span> <span data-i18n="lighting.lit">Lit</span></div>
+      <div class="legend-item"><span class="legend-line unlit"></span> <span data-i18n="lighting.unlit">Unlit</span></div>
+      <div class="legend-item"><span class="legend-dot open-now"></span> <span data-i18n="legend.openNow">Open now</span></div>
+      <div class="legend-item"><span class="legend-dot cctv"></span> <span data-i18n="legend.cctv">CCTV</span></div>
+      <div class="legend-item"><span class="legend-dot transit"></span> <span data-i18n="legend.transit">Transit stop</span></div>
+      <div class="legend-item"><span class="legend-line underpass"></span> <span data-i18n="legend.underpass">Underpass</span></div>
+      <div class="legend-item"><span class="legend-dot magenta"></span> <span data-i18n="legend.crime">Reported crime</span></div>
+      <div class="legend-item"><span class="legend-dot blue"></span> <span data-i18n="legend.police">Police station</span></div>
+      <div class="legend-item"><span class="legend-dot green"></span> <span data-i18n="legend.hospital">Hospital</span></div>
+      <div class="legend-item"><span class="legend-dot purple"></span> <span data-i18n="legend.report">Community report</span></div>
+      <div class="legend-item india-only"><span class="legend-dot red"></span> <span data-i18n="legend.highRoad">High-vigilance road</span></div>
+      <div class="legend-item india-only"><span class="legend-dot amber"></span> <span data-i18n="legend.moderate">Moderate caution</span></div>
+      <div class="legend-item india-only"><span class="legend-dot pink"></span> <span data-i18n="legend.pinkBooth">Pink police booth</span></div>
+      <div class="legend-item india-only"><span class="legend-dot yellow"></span> <span data-i18n="legend.darkSpot">Dark spot (&lt;5 lux)</span></div>
+    </div>
+  </main>
+
+  <!-- Emergency SOS Modal -->
+  <div class="modal-backdrop" id="emergencySosModal" style="display: none;">
+    <div class="modal-card emergency-modal-card">
+      <div class="modal-header emergency-header">
+        <div>
+          <h2 class="modal-title" data-i18n="sos.title">Emergency help</h2>
+          <p class="modal-subtitle" data-i18n="sos.subtitle">Call for help or send your location to someone you trust</p>
+        </div>
+        <button class="modal-close-btn" id="btnCloseSosModal" data-i18n-title="common.close">&times;</button>
+      </div>
+
+      <div class="modal-body">
+        <!-- Which country's numbers are shown -->
+        <div class="sos-country-row">
+          <label for="sosCountrySelect" data-i18n="sos.numbersFor">Numbers for</label>
+          <select id="sosCountrySelect" class="form-select"></select>
+        </div>
+
+        <!-- Helplines -->
+        <div class="helpline-grid-container">
+          <div class="section-title" data-i18n="sos.helplines">Helplines</div>
+          <div class="helplines-grid" id="helplinesGrid"></div>
+          <p class="numbers-note" id="sosNumbersNote"></p>
+        </div>
+
+        <!-- Loud alarm -->
+        <div class="siren-simulator-card">
+          <div class="siren-info">
+            <span class="siren-title" data-i18n="sos.alarm">Alarm</span>
+            <span class="siren-desc" data-i18n="sos.alarmDesc">Plays a loud siren through this device's speaker.</span>
+          </div>
+          <button class="btn btn-siren" id="btnToggleAudioSiren">
+            <span id="sirenBtnText" data-i18n="sos.soundAlarm">Sound alarm</span>
+          </button>
+        </div>
+
+        <!-- Real-Time GPS Coordinates -->
+        <div class="gps-location-card">
+          <div class="gps-header">
+            <span class="gps-label" data-i18n="sos.yourLocation">Your location</span>
+            <button class="btn-refresh-gps" id="btnRefreshGPS" data-i18n="common.refresh">Refresh</button>
+          </div>
+          <div class="gps-coords-display" id="gpsCoordsDisplay"></div>
+          <div class="gps-actions-row">
+            <button class="btn btn-whatsapp" id="btnShareWhatsApp">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor">
+                <path d="M12.04 2c-5.46 0-9.91 4.45-9.91 9.91 0 1.75.46 3.45 1.32 4.95L2.05 22l5.25-1.38c1.45.79 3.08 1.21 4.74 1.21 5.46 0 9.91-4.45 9.91-9.91 0-2.65-1.03-5.14-2.9-7.01A9.816 9.816 0 0 0 12.04 2z"/>
+              </svg>
+              <span data-i18n="sos.whatsapp">Share on WhatsApp</span>
+            </button>
+            <button class="btn btn-sms" id="btnShareSMS" data-i18n="sos.sms">Send SMS</button>
+            <button class="btn btn-sms" id="btnCopySOSMessage" data-i18n="sos.copy">Copy message</button>
+          </div>
+        </div>
+
+        <!-- India: legal rights under Indian law -->
+        <div class="legal-rights-box" id="indiaLegalRights">
+          <div class="legal-rights-title" data-i18n="rights.indiaTitle">Your legal rights in India</div>
+          <ul>
+            <li><b>Zero FIR (Sec 173 BNSS / 154 CrPC):</b> Any police station must register an FIR irrespective of jurisdiction. Refusal is a punishable offense.</li>
+            <li><b>No Arrest After Sunset (Sec 43(5) BNSS):</b> Women cannot be arrested after sunset or before sunrise without a Judicial Magistrate's explicit written warrant.</li>
+            <li><b>Free Legal Aid:</b> Under Article 39A & NALSA, all female victims are entitled to free government-funded legal counsel.</li>
+          </ul>
+        </div>
+
+        <!-- Everywhere else: general guidance -->
+        <div class="legal-rights-box" id="generalSafetyTips">
+          <div class="legal-rights-title" data-i18n="tips.title">If you feel unsafe</div>
+          <ul>
+            <li data-i18n="tips.1">Move toward people and light: a shop, hotel lobby, pharmacy or transport station.</li>
+            <li data-i18n="tips.2">Call the emergency number and say where you are first, then what is happening.</li>
+            <li data-i18n="tips.3">Share your live location with someone you trust and agree when to check in.</li>
+            <li data-i18n="tips.4">Most mobile phones can call 112 or 911 even without credit or a SIM card.</li>
+          </ul>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Report an Unsafe Spot Modal -->
+  <div class="modal-backdrop" id="reportModal" style="display: none;">
+    <div class="modal-card report-modal-card">
+      <div class="modal-header">
+        <div>
+          <h2 class="modal-title" data-i18n="report.title">Report an unsafe spot</h2>
+          <p class="modal-subtitle" data-i18n="report.subtitle">Flag a dark street, a deserted stop or a place where harassment happens.</p>
+        </div>
+        <button class="modal-close-btn" data-i18n-title="common.close">&times;</button>
+      </div>
+
+      <div class="modal-body">
+        <div class="form-group">
+          <label data-i18n="report.location">Location</label>
+          <div class="report-location-display" id="reportLocationDisplay"></div>
+          <div class="report-location-actions">
+            <button class="btn btn-outline" id="btnPickOnMap" data-i18n="report.pickOnMap">Pick on map</button>
+            <button class="btn btn-outline" id="btnReportUseGPS" data-i18n="report.useMyLocation">Use my location</button>
+          </div>
+        </div>
+
+        <div class="form-group">
+          <label for="reportCategory" data-i18n="report.category">What is the problem?</label>
+          <select id="reportCategory" class="form-select">
+            <option value="lighting" data-i18n="report.cat.lighting">Poor street lighting</option>
+            <option value="harassment" data-i18n="report.cat.harassment">Harassment or stalking</option>
+            <option value="deserted" data-i18n="report.cat.deserted">Deserted or isolated area</option>
+            <option value="transit" data-i18n="report.cat.transit">Unsafe transport stop</option>
+            <option value="other" data-i18n="report.cat.other">Other</option>
+          </select>
+        </div>
+
+        <div class="form-group">
+          <label for="reportDescription" data-i18n="report.description">Details (optional)</label>
+          <textarea id="reportDescription" class="form-control" rows="3" maxlength="500" data-i18n-placeholder="report.descriptionPlaceholder"></textarea>
+        </div>
+
+        <p class="numbers-note" data-i18n="report.localOnly">Reports are saved on this device only and are not sent anywhere.</p>
+
+        <div class="route-actions-row">
+          <button class="btn btn-primary" id="btnSaveReport" data-i18n="report.save">Save report</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Safe Route Inspector Modal / Drawer (India) -->
+  <div class="modal-backdrop" id="routeInspectorModal" style="display: none;">
+    <div class="modal-card route-modal-card">
+      <div class="modal-header">
+        <div>
+          <h2 class="modal-title" data-i18n="routes.title">Commute routes in India</h2>
+          <p class="modal-subtitle" data-i18n="routes.subtitle">Lighting, past incident reports and police presence along common routes</p>
+        </div>
+        <button class="modal-close-btn" id="btnCloseRouteModal" data-i18n-title="common.close">&times;</button>
+      </div>
+
+      <div class="modal-body">
+        <!-- Preset Corridor Selector -->
+        <div class="route-selector-group">
+          <label for="routePresetSelect" data-i18n="routes.route">Route</label>
+          <select id="routePresetSelect" class="form-select"></select>
+        </div>
+
+        <!-- Route Assessment Result Card -->
+        <div class="route-assessment-card" id="routeAssessmentCard" style="display: none;">
+          <div class="assessment-header-row">
+            <div>
+              <h3 class="route-name-display" id="rNameDisplay"></h3>
+              <div class="route-meta-display" id="rMetaDisplay"></div>
+            </div>
+            <div class="safety-score-pill" id="rScorePill">
+              <span class="score-num" id="rScoreNum">--</span>
+              <span class="score-sub" data-i18n="metric.safetyScore">Safety score</span>
+            </div>
+          </div>
+
+          <div class="route-verdict-banner" id="rVerdictBanner"></div>
+
+          <!-- Segments breakdown -->
+          <div class="segments-list-title" data-i18n="routes.segments">Segments</div>
+          <div class="segments-container" id="rSegmentsContainer"></div>
+
+          <!-- Peak Vulnerability Hours & Safe Tips -->
+          <div class="route-advisory-box">
+            <div class="advisory-title" data-i18n="routes.atNight">At night</div>
+            <p id="rAdvisoryText"></p>
+          </div>
+
+          <div class="route-actions-row">
+            <button class="btn btn-primary" id="btnPlotRouteOnMap" data-i18n="routes.show">Show on map</button>
+            <button class="btn btn-outline" id="btnClearRouteMap" data-i18n="routes.clear">Clear route</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Official NCRB Data Explorer & City Compare Modal (India) -->
+  <div class="modal-backdrop" id="analyticsModal" style="display: none;">
+    <div class="modal-card analytics-modal-card">
+      <div class="modal-header">
+        <div>
+          <h2 class="modal-title" data-i18n="analytics.title">India: city and state data</h2>
+          <p class="modal-subtitle" data-i18n="analytics.subtitle">19 metropolitan cities and 36 states and UTs, from NCRB "Crime in India"</p>
+        </div>
+        <button class="modal-close-btn" id="btnCloseAnalyticsModal" data-i18n-title="common.close">&times;</button>
+      </div>
+
+      <div class="modal-body">
+        <!-- City Comparator Selector -->
+        <div class="city-comparator-section">
+          <h4 class="section-title" data-i18n="analytics.compare">Compare two cities</h4>
+
+          <div class="compare-selectors-row">
+            <div class="comp-col">
+              <label for="selectCityA"><span class="comp-dot dot-a"></span> <span data-i18n="analytics.cityA">City A</span></label>
+              <select id="selectCityA" class="form-select"></select>
+            </div>
+            <div class="comp-vs-badge">VS</div>
+            <div class="comp-col">
+              <label for="selectCityB"><span class="comp-dot dot-b"></span> <span data-i18n="analytics.cityB">City B</span></label>
+              <select id="selectCityB" class="form-select"></select>
+            </div>
+          </div>
+
+          <div class="compare-results-grid" id="compareResultsGrid"></div>
+
+          <!-- Comparison summary -->
+          <div class="compare-delta-banner" id="compareDeltaBanner"></div>
+        </div>
+
+        <!-- Master Data Explorer Table -->
+        <div class="table-section">
+          <!-- View Tabs (Metros vs All States) -->
+          <div class="table-toolbar">
+            <div class="table-tabs-group">
+              <button class="table-tab-btn active" id="tabMetros" data-tab="metros" data-i18n="analytics.tabMetros">19 metros</button>
+              <button class="table-tab-btn" id="tabStates" data-tab="states" data-i18n="analytics.tabStates">36 states &amp; UTs</button>
+            </div>
+
+            <div class="table-filter-controls">
+              <div class="table-search-box">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#71717a" stroke-width="2">
+                  <circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/>
+                </svg>
+                <input type="text" id="tableFilterInput" class="table-search-input" data-i18n-placeholder="common.search" placeholder="Search">
+              </div>
+              <select id="tableSortSelect" class="table-sort-select">
+                <option value="safety-desc" data-i18n="sort.safest">Safest first</option>
+                <option value="safety-asc" data-i18n="sort.leastSafe">Least safe first</option>
+                <option value="rate-desc" data-i18n="sort.rate">Highest crime rate</option>
+                <option value="assault-desc" data-i18n="sort.assault">Most Sec 354 cases</option>
+                <option value="name-asc" data-i18n="sort.name">A–Z</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="table-responsive-wrapper">
+            <table class="data-table" id="metrosTable">
+              <thead id="analyticsTableHead"></thead>
+              <tbody id="metrosTableBody"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Toast Notification Container -->
+  <div class="toast-container" id="toastContainer" role="status" aria-live="polite"></div>
+
+  <!-- Main JavaScript App Entry -->
+  <script type="module" src="/src/app.js"></script>
+</body>
+</html>
