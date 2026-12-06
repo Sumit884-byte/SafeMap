@@ -1,6 +1,11 @@
 # SafeMap 🛡️
 ### Women's safety map for anywhere in the world, with India in depth
 
+**🌐 Live site:** https://safemap-beta.vercel.app
+**🎬 Demo video:** https://youtu.be/2YnUV_yI1-Y
+
+[![SafeMap demo video](https://img.youtube.com/vi/2YnUV_yI1-Y/hqdefault.jpg)](https://youtu.be/2YnUV_yI1-Y)
+
 ---
 
 ## 🌍 Works worldwide

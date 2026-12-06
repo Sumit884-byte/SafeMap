@@ -1,0 +1,6 @@
+video/
+scripts/.cache
+node_modules/
+dist/
+.npmcache/
+.claude/
