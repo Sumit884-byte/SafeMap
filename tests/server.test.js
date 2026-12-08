@@ -518,3 +518,48 @@ test('smtp client: speaks the protocol, escapes headers and leading dots, refuse
   await assert.rejects(sendSmtp({ ...cfg, user: 'u', pass: 'p' }, { to: 'a@example.com', subject: 's', text: 't' }), /unencrypted/);
   server.close();
 });
+test('live sharing: create, update, view, stop erases the position, expiry erases it, bad input and keys rejected', async () => {
+  const c = client();
+  assert.equal((await c.post('/api/share', { minutes: 1 })).status, 400);
+  assert.equal((await c.post('/api/share', { minutes: 9999 })).status, 400);
+  const s = await c.post('/api/share', { minutes: 30, label: 'Walking home' });
+  assert.equal(s.status, 200);
+  const { viewToken, ownerKey } = s.data;
+  const stored = srv.db.prepare('SELECT id, owner_hash FROM shares').all().map(r => r.id + r.owner_hash).join();
+  assert.ok(!stored.includes(viewToken) && !stored.includes(ownerKey), 'tokens are stored hashed');
+
+  let v = await client().get(`/api/share/view/${viewToken}`);
+  assert.equal(v.data.active, true);
+  assert.equal(v.data.position, null, 'no position until the owner sends one');
+  assert.equal((await client().get('/api/share/view/not-a-token')).status, 404);
+
+  assert.equal((await c.post('/api/share/location', { ownerKey: 'wrong', lat: 1, lng: 1 })).status, 404);
+  assert.equal((await c.post('/api/share/location', { ownerKey, lat: 123, lng: 1 })).status, 400);
+  assert.equal((await c.post('/api/share/location', { ownerKey, lat: 51.5, lng: -0.12, accuracy: 12 })).status, 200);
+  v = await client().get(`/api/share/view/${viewToken}`);
+  assert.deepEqual(v.data.position, { lat: 51.5, lng: -0.12, accuracy: 12 });
+  assert.equal(v.data.label, 'Walking home');
+  assert.ok(!JSON.stringify(v.data).includes(ownerKey));
+
+  // Only the latest point is kept
+  await c.post('/api/share/location', { ownerKey, lat: 51.6, lng: -0.13 });
+  assert.equal(srv.db.prepare('SELECT COUNT(*) AS n FROM shares').get().n, 1);
+
+  assert.equal((await c.post('/api/share/stop', { ownerKey })).status, 200);
+  v = await client().get(`/api/share/view/${viewToken}`);
+  assert.equal(v.data.active, false);
+  assert.equal(v.data.position, null);
+  assert.equal(v.data.ended, 'stopped');
+  assert.equal(srv.db.prepare('SELECT lat FROM shares').get().lat, null, 'coordinates erased in the database');
+  assert.equal((await c.post('/api/share/location', { ownerKey, lat: 1, lng: 1 })).status, 410);
+
+  // Expiry erases coordinates too
+  const s2 = await c.post('/api/share', { minutes: 5 });
+  await c.post('/api/share/location', { ownerKey: s2.data.ownerKey, lat: 10, lng: 10 });
+  srv.db.prepare('UPDATE shares SET expires_at = ? WHERE lat IS NOT NULL').run(Date.now() - 1000);
+  const v2 = await client().get(`/api/share/view/${s2.data.viewToken}`);
+  assert.equal(v2.data.active, false);
+  assert.equal(v2.data.position, null);
+  assert.equal(v2.data.ended, 'expired');
+  assert.equal(srv.db.prepare('SELECT COUNT(*) AS n FROM shares WHERE lat IS NOT NULL').get().n, 0);
+});

@@ -22,6 +22,8 @@ import { mountLocationPicker, LOCATION_PRIVACY } from '../core/location.js';
 import { fetchNearbyHelp, directionsUrl } from '../services.js';
 import { getCheckin, startCheckin, confirmSafe, isOverdue, onCheckinChange } from '../core/checkin.js';
 import { startFakeCall } from '../core/fakecall.js';
+import { getShare, startShare, stopShare, viewerLink, shareError, onShareChange } from '../core/share.js';
+import { state as apiState } from '../core/api.js';
 
 const CHECK_KEY = 'emergencyChecklist';
 
@@ -228,6 +230,26 @@ function checkinCard() {
   </section>`;
 }
 
+function shareCard() {
+  const s = getShare();
+  const err = shareError();
+  return html`<section class="card" aria-labelledby="h-share">
+    <div class="card-head"><h2 id="h-share">Share my live location</h2>${offlineTag('none')}</div>
+    ${apiState.serverUp === false ? html`<div class="callout warn">Live sharing needs the SafeMap server, which is not reachable right now.</div>` : s ? html`
+      <p><strong>Sharing is on</strong> until ${new Date(s.expiresAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}. Anyone with the link below can see your latest position.</p>
+      <div class="field"><label for="shLink">Link for your trusted person</label><input type="text" id="shLink" readonly value="${viewerLink(s)}"></div>
+      ${err ? html`<p class="field-error" role="alert">${err}</p>` : ''}
+      <div class="row"><button type="button" class="btn btn-outline btn-sm" id="btnCopyShare">Copy link</button>
+        ${getContacts().slice(0, 3).map(c => html`<a class="btn btn-outline btn-sm" href="${smsLink(c.phone, `Follow my live location: ${viewerLink(s)}`)}">Text ${c.name.split(' ')[0]}</a>`)}
+        <button type="button" class="btn btn-danger-outline btn-sm" id="btnStopShare">Stop sharing</button></div>`
+      : html`<p>Let one person follow your position for a limited time. It is off until you start it.</p>
+      <div class="row" style="align-items:flex-end"><div class="field" style="margin:0"><label for="shMin">For</label><select id="shMin"><option value="30">30 minutes</option><option value="60" selected>1 hour</option><option value="180">3 hours</option><option value="480">8 hours</option></select></div>
+        <div class="field" style="margin:0; flex:1; min-width:160px"><label for="shLabel">Label (optional)</label><input type="text" id="shLabel" maxlength="60" placeholder="Walking home"></div>
+        <button type="button" class="btn btn-primary btn-sm" id="btnStartShare">Start sharing</button></div>
+      <p class="field-error" id="shErr" role="alert" hidden></p>`}
+    <p class="small muted" style="margin-top:10px"><strong>What this does:</strong> your browser sends your position to the SafeMap server about every 10 seconds, but only while SafeMap is open on your phone. The server keeps only your latest point (no history) and erases it when you stop or the time ends. Anyone who has the link can see it, so send it only to someone you trust. SafeMap cannot track you in the background and cannot tell whether you are safe.</p>
+  </section>`;
+}
 function toolsCard() {
   return html`<section class="card" aria-labelledby="h-fake">
     <h2 id="h-fake">Fake incoming call</h2>
@@ -247,7 +269,7 @@ export function mount(root) {
     render(root, html`
       ${pageHeader({ title: 'Emergency center', subtitle: 'Numbers, contacts and a ready message for when something goes wrong.', offline: 'partial', })}
       <div class="callout info"><strong>What SafeMap can and cannot do.</strong> It shows the right numbers, opens your phone's dialler or messaging app, and prepares text for you. It cannot call or alert anyone by itself, and it cannot know if you are in danger. In an emergency, call your local emergency number first.</div>
-      ${numbersCard()}${messageCard()}${checkinCard()}${toolsCard()}${contactsCard()}${profileCard()}${checklistCard()}${nearbyCard()}`);
+      ${numbersCard()}${messageCard()}${checkinCard()}${shareCard()}${toolsCard()}${contactsCard()}${profileCard()}${checklistCard()}${nearbyCard()}`);
     scroller.scrollTop = keepScroll;
     wire();
   };
@@ -269,7 +291,15 @@ export function mount(root) {
         catch (err) { status.textContent = `${err.message}. You can still send the message and say where you are.`; }
       });
     });
-    root.querySelector('#btnCheckin')?.addEventListener('click', async () => {
+    root.querySelector('#btnStartShare')?.addEventListener('click', async (e) => {
+      const err = root.querySelector('#shErr');
+      await withBusy(e.currentTarget, async () => {
+        try { await startShare(Number(root.querySelector('#shMin').value), root.querySelector('#shLabel').value.trim()); toast('Sharing started'); draw(); }
+        catch (ex) { err.textContent = ex.message; err.hidden = false; }
+      });
+    });
+    root.querySelector('#btnStopShare')?.addEventListener('click', async () => { await stopShare(); toast('Sharing stopped and your position was erased'); draw(); });
+    root.querySelector('#btnCopyShare')?.addEventListener('click', async () => { try { await navigator.clipboard.writeText(root.querySelector('#shLink').value); toast('Link copied'); } catch { root.querySelector('#shLink').select(); } });    root.querySelector('#btnCheckin')?.addEventListener('click', async () => {
       try {
         startCheckin(root.querySelector('#ciMin').value, root.querySelector('#ciNote').value);
         if ('Notification' in window && Notification.permission === 'default') await Notification.requestPermission();
@@ -307,7 +337,8 @@ export function mount(root) {
   }
 
   const offCheckin = onCheckinChange(() => { S.edited = false; draw(); });
+  const offShare = onShareChange(() => { if (document.activeElement?.tagName !== 'INPUT') draw(); });
   const unsub = store.subscribe((c) => { if (c === 'contacts' || c === 'profile') { S.edited = S.edited && c !== 'profile'; } });
   draw();
-  return () => { unsub(); offCheckin(); };
+  return () => { unsub(); offCheckin(); offShare(); };
 }

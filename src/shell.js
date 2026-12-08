@@ -22,6 +22,7 @@ export const VIEWS = {
   feedback: { label: 'Feedback', icon: 'send', title: 'Feedback and guidelines', load: () => import('./views/feedback.js') },
   reset: { label: 'Reset password', icon: 'lock', title: 'Reset password', load: () => import('./views/emailLinks.js'), hidden: true },
   verify: { label: 'Verify email', icon: 'check', title: 'Verify email', load: () => import('./views/emailLinks.js'), hidden: true },
+  track: { label: 'Live location', icon: 'pin', title: 'Live location', load: () => import('./views/track.js'), hidden: true },
   admin: { label: 'Admin', icon: 'admin', title: 'Administration', load: () => import('./views/admin.js'), staff: true }
 };
 

@@ -421,3 +421,27 @@ test('forgot password through the UI: email link, new password, old password rej
   await a.page.waitForSelector('text=Signed in as');
   await a.context.close();
 });
+test('live sharing: sender starts, a second browser sees the position, stopping erases it', async () => {
+  const owner = await newPage({ permissions: ['geolocation'], geolocation: { latitude: 48.8584, longitude: 2.2945 } });
+  await go(owner.page, 'emergency');
+  await owner.page.waitForSelector('#btnStartShare');
+  assert.match(await owner.page.textContent('#h-share ~ .small, #viewRoot'), /only while SafeMap is open/);
+  await owner.page.click('#btnStartShare');
+  await owner.page.waitForSelector('#shLink');
+  const link = await owner.page.inputValue('#shLink');
+  assert.match(link, /#\/track\?t=/);
+
+  const viewer = await newPage();
+  await viewer.page.goto(link);
+  await viewer.page.waitForSelector('text=Last position', { timeout: 20000 });
+  assert.match(await viewer.page.textContent('#trStatus'), /accuracy about/);
+  assert.ok(await viewer.page.isVisible('#trMap'));
+  assert.match(await viewer.page.textContent('#viewRoot'), /cannot tell whether someone is safe/);
+
+  await owner.page.click('#btnStopShare');
+  await owner.page.waitForSelector('#btnStartShare');
+  await viewer.page.reload();
+  await viewer.page.waitForSelector('text=stopped sharing');
+  assert.equal(srv.db.prepare('SELECT COUNT(*) AS n FROM shares WHERE lat IS NOT NULL').get().n, 0);
+  await owner.context.close(); await viewer.context.close();
+});

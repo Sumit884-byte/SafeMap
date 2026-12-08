@@ -15,6 +15,7 @@ People in unfamiliar places need three things quickly: the right emergency numbe
 | Dashboard | Emergency number, readiness progress, trips, recent reports (with age), guide shortcuts, and a table of where each data set comes from | Yes (reports show a saved copy) |
 | Emergency Center | Numbers by country with source and verification status, a message you prepare and send yourself, trusted contacts (add, edit, delete, primary), optional emergency profile, readiness checklist, nearby hospitals and police | Yes, except nearby search |
 | Check-in timer | Set a time; if you do not confirm you are safe, SafeMap prompts you and fills in your prepared message. It cannot alert anyone itself and only runs while the app is open or the browser keeps the page alive | Yes |
+| Live location sharing | Opt-in, expiring (up to 8 hours) link a trusted person can open to follow your latest position. The server keeps no history and erases the position when sharing ends. Works only while SafeMap is open on your phone | No |
 | Fake call | Simulated incoming call with a ringtone, to leave an uncomfortable situation. No real call is made | Yes |
 | Quick SOS | One-tap call links, loud alarm, prepared text with your location, and a plain statement of what the app can and cannot do | Yes (location needs a GPS fix) |
 | Safety guides | 13 guides (lost, followed, threats, disruptions, lost documents, lost phone, medical, disasters, unsafe accommodation, transport, night travel, scams, digital security), each with priorities, steps, things to avoid, when to call, reminders | Yes |
@@ -129,8 +130,8 @@ Sync is optional: sign in and turn it on in Settings. Each record has a version.
 ## Tests
 
 ```bash
-npm test             # 31 server and unit tests
-npm run test:e2e     # 20 browser tests (needs Microsoft Edge or Chrome), including an axe accessibility scan
+npm test             # 32 server and unit tests
+npm run test:e2e     # 21 browser tests (needs Microsoft Edge or Chrome), including an axe accessibility scan
 ```
 
 ## Known limitations
@@ -138,7 +139,8 @@ npm run test:e2e     # 20 browser tests (needs Microsoft Edge or Chrome), includ
 - Emergency numbers are not officially verified until an administrator records a source and date. Check locally.
 - Route lighting depends on OpenStreetMap tags; many streets have none, and the app reports that as "no data".
 - India figures are compiled, not re-verified against NCRB tables.
-- New screens are English only. Guides are general advice, not tailored to local law.
+- New screens are English only (the original map and SOS screens have six languages). Translating them needs a refactor of the new views and native-speaker review. Guides are general advice, not tailored to local law.
+- Live sharing updates only while SafeMap is open (web pages cannot track location in the background), and anyone with the link can see the position until it ends.
 - Offline map tiles are not cached. The public routing, search and Overpass services have usage limits.
 - The generative assistant was tested against a mock server, not a live provider.
 - Password reset and email verification need SMTP settings and PUBLIC_URL; they were tested against a mock SMTP server, not a live mail provider. No push notifications. Two-factor recovery codes are not implemented, so keep your authenticator key safe.

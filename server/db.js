@@ -88,6 +88,17 @@ CREATE TABLE IF NOT EXISTS user_data (
   PRIMARY KEY (user_id, collection, record_id)
 );
 
+CREATE TABLE IF NOT EXISTS shares (
+  id TEXT PRIMARY KEY,
+  owner_hash TEXT NOT NULL UNIQUE,
+  label TEXT NOT NULL DEFAULT '',
+  created_at INTEGER NOT NULL,
+  expires_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL,
+  lat REAL, lng REAL, accuracy REAL,
+  stopped INTEGER NOT NULL DEFAULT 0
+);
+
 CREATE TABLE IF NOT EXISTS email_tokens (
   token_hash TEXT PRIMARY KEY,
   user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,

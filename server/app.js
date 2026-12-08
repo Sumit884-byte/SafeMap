@@ -13,6 +13,7 @@ import { registerSync } from './handlers/sync.js';
 import { registerAdmin } from './handlers/admin.js';
 import { registerMisc } from './handlers/misc.js';
 import { createMailer } from './mailer.js';
+import { registerShare } from './handlers/share.js';
 
 const ROLE_RANK = { user: 1, moderator: 2, admin: 3 };
 
@@ -53,7 +54,7 @@ export function createServer(config) {
       routes.push({ method, re, keys, opts: opts || {}, handler });
     }
   };
-  [registerAuth, registerReports, registerSync, registerAdmin, registerMisc].forEach(reg => reg(router, ctx));
+  [registerAuth, registerReports, registerSync, registerAdmin, registerMisc, registerShare].forEach(reg => reg(router, ctx));
 
   const clientIp = (req) => {
     if (config.trustProxy) {
