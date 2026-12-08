@@ -2,20 +2,12 @@
  * SafeMap - Main Application Controller
  * Global core: country-aware emergency numbers, SOS alarm and location sharing, nearby police and
  * hospitals (OpenStreetMap), worldwide place search, community reports, multi-language UI.
- * India in depth: NCRB "Crime in India" and MHA Safe City data, commute routes and city comparison.
+ * India in depth: compiled NCRB "Crime in India" figures and city comparison (no ratings).
  */
 
-import { SafeMapManager, REPORTS_STORAGE_KEY, tierLabel } from './map.js';
-import {
-  NATIONAL_STATS,
-  METRO_CITIES_DATA,
-  ALL_STATES_DATA,
-  ROAD_VULNERABILITY_HOTSPOTS,
-  SAFETY_INFRASTRUCTURE,
-  DARK_SPOTS_AUDIT,
-  POPULAR_COMMUTE_ROUTES,
-  HELPLINES_DATA
-} from './data.js';
+import { SafeMapManager } from './map.js';
+import { toast } from './core/toast.js';
+import { NATIONAL_STATS, METRO_CITIES_DATA, ALL_STATES_DATA, HELPLINES_DATA } from './data.js';
 import {
   COUNTRIES, GLOBAL_META, getCountry, primaryNumber, womenNumber, guessCountry, helplineDirectoryUrl
 } from './countries.js';
@@ -47,9 +39,6 @@ const fmtDistance = (m) => m < 1000
 const SEARCH_KIND_KEYS = {
   metro: 'search.kind.city',
   state: 'search.kind.state',
-  hotspot: 'search.kind.road',
-  infrastructure: 'search.kind.police',
-  darkspot: 'search.kind.darkspot',
   place: 'search.kind.place'
 };
 
@@ -81,7 +70,7 @@ class SafeMapApp {
     this.reportCoords = null;
     this.searchAbort = null;
     this.searchTimer = null;
-    this.currentRoute = null;
+    this.pickResolve = null;
   }
 
   init() {
@@ -105,8 +94,6 @@ class SafeMapApp {
     this.setupCityJumpButtons();
     this.setupMapThemeControls();
     this.setupEmergencySOSModal();
-    this.setupReportModal();
-    this.setupRouteInspectorModal();
     this.setupAnalyticsModal();
 
     this.renderCountry();
@@ -129,9 +116,10 @@ class SafeMapApp {
     if (urlParams.has('modal')) {
       const m = urlParams.get('modal');
       if (m === 'sos') this.openSOS();
-      else if (m === 'route') this.openModal('routeInspectorModal');
+      else if (m === 'route') window.location.hash = '#/plan';
       else if (m === 'analytics') { this.openModal('analyticsModal'); this.renderAnalyticsTable(); }
       else if (m === 'report') this.openReport();
+      urlParams.delete('modal');
     }
     if (urlParams.has('city')) {
       const metro = METRO_CITIES_DATA.find(m => m.id === urlParams.get('city'));
@@ -161,13 +149,11 @@ class SafeMapApp {
     this.renderIndiaOverview();
     this.renderHelplines();
     this.updateNightVigilanceStatus();
-    this.populateRouteSelect();
     this.renderComparison();
     this.renderAnalyticsTable(document.getElementById('tableFilterInput')?.value.toLowerCase() || '');
     this.mapManager.renderAll();
     this.updateSirenButton();
     if (this.userCurrentCoords) this.renderGpsDisplay();
-    this.renderReportLocation();
     if (this.selectedEntity && document.getElementById('activeEntityView').style.display !== 'none') {
       this.displayEntityDetails(this.selectedEntity);
     }
@@ -592,12 +578,12 @@ class SafeMapApp {
   setupHeaderActions() {
     document.getElementById('btnEmergencySOS')?.addEventListener('click', () => this.openSOS());
     document.getElementById('btnEmergencySOSMobile')?.addEventListener('click', () => this.openSOS());
-    document.getElementById('btnOpenReport')?.addEventListener('click', () => this.openReport());
-    document.getElementById('btnOpenRouteInspector')?.addEventListener('click', () => this.openModal('routeInspectorModal'));
     document.getElementById('btnOpenAnalytics')?.addEventListener('click', () => {
       this.openModal('analyticsModal');
       this.renderAnalyticsTable();
     });
+
+    document.getElementById('btnCancelPick')?.addEventListener('click', () => this.cancelPick());
 
     // Close buttons on all modals
     document.querySelectorAll('.modal-close-btn').forEach(btn => {
@@ -671,10 +657,7 @@ class SafeMapApp {
 
     const catalog = [
       ...METRO_CITIES_DATA.map(m => ({ name: m.name, context: m.state, type: 'metro', entity: m, searchStr: `${m.name} ${m.state} metro` })),
-      ...ALL_STATES_DATA.map(s => ({ name: s.name, context: 'India', type: 'state', entity: s, searchStr: `${s.name} state india` })),
-      ...ROAD_VULNERABILITY_HOTSPOTS.map(h => ({ name: h.name, context: `${h.city}, ${h.state}`, type: 'hotspot', entity: h, searchStr: `${h.name} ${h.city} road corridor hotspot` })),
-      ...SAFETY_INFRASTRUCTURE.map(i => ({ name: i.name, context: i.city, type: 'infrastructure', entity: i, searchStr: `${i.name} ${i.city} pink booth police` })),
-      ...DARK_SPOTS_AUDIT.map(d => ({ name: d.name, context: d.city, type: 'darkspot', entity: d, searchStr: `${d.name} ${d.city} dark spot light` }))
+      ...ALL_STATES_DATA.map(s => ({ name: s.name, context: 'India', type: 'state', entity: s, searchStr: `${s.name} state india` }))
     ];
 
     let results = [];
@@ -833,8 +816,6 @@ class SafeMapApp {
 
     if (entity.type === 'metro') {
       const m = entity.data;
-      const tierClass = m.riskTier === 'High Vigilance' ? 'danger' : (m.riskTier === 'Moderate Caution' ? 'warning' : 'safe');
-
       activeView.innerHTML = `
         <div class="entity-top-card">
           <div class="entity-title-row">
@@ -842,19 +823,19 @@ class SafeMapApp {
               <h2 class="entity-title">${m.name}</h2>
               <span class="entity-subtitle">${m.state} · ${t('entity.metroCity')}</span>
             </div>
-            <span class="tier-badge ${tierClass}">${tierLabel(m.riskTier)}</span>
+            <span class="tier-badge compiled">Compiled data</span>
           </div>
 
           <div class="metric-grid-compact" style="margin-top: 8px;">
             <div class="metric-box">
-              <span class="metric-label">${t('metric.safetyScore')}</span>
-              <span class="metric-value highlight-${tierClass}">${fmtNum(m.safetyScore)}<small>/100</small></span>
-              <span class="metric-note">${t('metric.amongMetros')}</span>
-            </div>
-            <div class="metric-box">
               <span class="metric-label">${t('metric.crimeRate')}</span>
               <span class="metric-value">${fmtNum(m.crimeRate)}<small>${t('unit.perLakh')}</small></span>
               <span class="metric-note">${t('metric.perLakhWomen')}</span>
+            </div>
+            <div class="metric-box">
+              <span class="metric-label">${t('metric.cases')}</span>
+              <span class="metric-value">${fmtNum(m.totalCases)}</span>
+              <span class="metric-note">${t('metric.inTheYear')}</span>
             </div>
             <div class="metric-box">
               <span class="metric-label">${t('metric.assault')}</span>
@@ -869,98 +850,13 @@ class SafeMapApp {
           </div>
         </div>
 
-        <div class="svi-meter-card">
-          <div class="svi-header">
-            <span class="svi-title">${t('metric.darkSpotsFixed')}</span>
-            <span class="svi-score-badge">${fmtNum(m.darkSpotsRemediatedPct)}%</span>
-          </div>
-          <div class="svi-bar-container">
-            <div class="svi-bar-fill" style="width: ${m.darkSpotsRemediatedPct}%; background: var(--status-safe);"></div>
-          </div>
-          <div class="svi-criteria-list">
-            <div class="criteria-row">
-              <span class="criteria-label">${t('metric.avgResponse')}</span>
-              <span class="criteria-val">~${fmtNum(m.avgPoliceResponseTimeMin)} ${t('unit.min')}</span>
-            </div>
-            <div class="criteria-row">
-              <span class="criteria-label">${t('metric.pinkBooths')}</span>
-              <span class="criteria-val">${fmtNum(m.pinkBoothsActive)}</span>
-            </div>
-            <div class="criteria-row">
-              <span class="criteria-label">${t('metric.darkSpotsSurveyed')}</span>
-              <span class="criteria-val">${fmtNum(m.darkSpotsSurveyed)}</span>
-            </div>
-            <div class="criteria-row">
-              <span class="criteria-label">${t('metric.safeCityFunding')}</span>
-              <span class="criteria-val">${t('unit.crore', { amount: fmtNum(m.safeCityBudgetCr) })}</span>
-            </div>
-          </div>
-        </div>
-
-        <div class="corridor-risks-card">
-          <div class="card-heading">${t('entity.roadsCare')}</div>
-          <ul>
-            ${m.keyVulnerableCorridors.map(c => `<li>${c}</li>`).join('')}
-          </ul>
-        </div>
-
-        <div class="safe-alternative-box">
-          <div class="safe-alt-title">${t('entity.travelAdvice')}</div>
-          <p>${m.recommendedTransitTips}</p>
-        </div>
-
-        ${india112}
-      `;
-    } else if (entity.type === 'hotspot') {
-      const h = entity.data;
-      const tierClass = h.vulnerabilityGrade === 'High Vigilance' ? 'danger' : 'warning';
-
-      activeView.innerHTML = `
-        <div class="entity-top-card">
-          <div class="entity-title-row">
-            <div>
-              <h2 class="entity-title">${h.name}</h2>
-              <span class="entity-subtitle">${h.city}, ${h.state} · ${h.roadType}</span>
-            </div>
-            <span class="tier-badge ${tierClass}">${tierLabel(h.vulnerabilityGrade)}</span>
-          </div>
-
-          <div class="metric-grid-compact" style="margin-top: 8px;">
-            <div class="metric-box">
-              <span class="metric-label">${t('metric.streetLighting')}</span>
-              <span class="metric-value">${fmtNum(h.luxLevel)} <small>lux</small></span>
-              <span class="metric-note">${t('metric.luxNote')}</span>
-            </div>
-            <div class="metric-box">
-              <span class="metric-label">${t('metric.pastAssault')}</span>
-              <span class="metric-value">${fmtNum(h.pastSec354Incidents)}</span>
-              <span class="metric-note">Sec 354 IPC / BNS 74</span>
-            </div>
-          </div>
-        </div>
-
-        <div class="corridor-risks-card">
-          <div class="card-heading">${t('entity.riskFactors')}</div>
-          <ul>
-            ${h.primaryRiskFactors.map(r => `<li>${r}</li>`).join('')}
-          </ul>
-        </div>
-
-        <div class="svi-meter-card">
-          <div class="svi-title">${t('entity.policePresence')}</div>
-          <p class="card-text">${h.policeSafeguards}</p>
-        </div>
-
-        <div class="safe-alternative-box">
-          <div class="safe-alt-title">${t('entity.saferAlternative')}</div>
-          <p>${h.safeAlternatives}</p>
-        </div>
+        <div class="instruction-guide">Source: NCRB "Crime in India", compiled in SafeMap and not re-checked against the original tables. Reported-crime figures depend on how willing people are to report and how police record cases, so a higher number does not by itself mean a city is less safe. SafeMap does not rate cities.</div>
 
         ${india112}
       `;
     } else if (entity.type === 'state') {
       const s = entity.data;
-      const tierClass = s.rate > 100 ? 'danger' : (s.rate > 60 ? 'warning' : 'safe');
+      const tierClass = '';
 
       activeView.innerHTML = `
         <div class="entity-top-card">
@@ -969,7 +865,7 @@ class SafeMapApp {
               <h2 class="entity-title">${s.name}</h2>
               <span class="entity-subtitle">${t('entity.stateNcrb')}</span>
             </div>
-            <span class="tier-badge ${tierClass}">${tierLabel(s.tier)}</span>
+            <span class="tier-badge compiled">Compiled data</span>
           </div>
 
           <div class="metric-grid-compact" style="margin-top: 8px;">
@@ -1001,52 +897,6 @@ class SafeMapApp {
         </div>
 
         <a class="btn-helpline-action" href="tel:181">${t('action.call181')}</a>
-      `;
-    } else if (entity.type === 'infrastructure') {
-      const inf = entity.data;
-      activeView.innerHTML = `
-        <div class="entity-top-card">
-          <div class="entity-title-row">
-            <div>
-              <h2 class="entity-title">${inf.name}</h2>
-              <span class="entity-subtitle">${inf.city} · ${inf.type}</span>
-            </div>
-          </div>
-          <p class="card-text">${inf.details}</p>
-        </div>
-
-        <div class="svi-meter-card">
-          <div class="svi-title">${t('entity.services')}</div>
-          <div style="display:flex; flex-wrap:wrap; gap:5px; margin-top:4px;">
-            ${inf.features.map(f => `<span class="filter-chip" style="font-size:10px;">${f}</span>`).join('')}
-          </div>
-          <div class="card-text" style="margin-top:6px;">
-            ${t('common.phone')}: <b>${inf.phone}</b>
-          </div>
-        </div>
-
-        <a class="btn-helpline-action" href="${telHref(inf.phone.split('/')[0].trim())}">${t('action.callStation')}</a>
-      `;
-    } else if (entity.type === 'darkspot') {
-      const d = entity.data;
-      activeView.innerHTML = `
-        <div class="entity-top-card">
-          <div class="entity-title-row">
-            <div>
-              <h2 class="entity-title">${d.name}</h2>
-              <span class="entity-subtitle">${d.city} · ${t('entity.darkSpot')}</span>
-            </div>
-            <span class="tier-badge danger">${fmtNum(d.lux)} lux</span>
-          </div>
-          <p class="card-text">${d.issue}</p>
-        </div>
-
-        <div class="svi-meter-card">
-          <div class="svi-title">${t('entity.repairStatus')}</div>
-          <p class="card-text">${d.status}</p>
-        </div>
-
-        <div class="instruction-guide">${t('entity.darkSpotNote')}</div>
       `;
     } else if (entity.type === 'place') {
       // Police station or hospital from OpenStreetMap
@@ -1166,6 +1016,7 @@ class SafeMapApp {
   // ---------------------------------------------------------------------------
   openSOS() {
     this.openModal('emergencySosModal');
+    window.dispatchEvent(new CustomEvent('safemap:sos-open'));
     this.detectUserLocation();
   }
 
@@ -1318,152 +1169,45 @@ class SafeMapApp {
   }
 
   // ---------------------------------------------------------------------------
-  // Community reports (saved on this device)
+  // Community reports and route drawing are managed by the views in src/views; the map only displays them.
   // ---------------------------------------------------------------------------
-  setupReportModal() {
-    document.getElementById('btnPickOnMap')?.addEventListener('click', () => {
-      this.closeModal('reportModal');
-      document.getElementById('pickModeBanner').style.display = 'flex';
+  openReport() {
+    window.location.hash = '#/reports/new';
+  }
+
+  setReports(list) {
+    this.mapManager.renderReports(list);
+  }
+
+  // Ask the user to tap a spot on the map. Resolves with {lat, lng}, or null if cancelled.
+  pickLocation(hint = 'Tap the map where the problem is') {
+    this.cancelPick();
+    return new Promise((resolve) => {
+      this.pickResolve = resolve;
+      const banner = document.getElementById('pickModeBanner');
+      banner.querySelector('span').textContent = hint;
+      banner.style.display = 'flex';
       this.sidebarWasOpen = !document.getElementById('sidebarPanel').classList.contains('collapsed');
-      this.setSidebarOpen(false); // give the whole map to the pick
+      this.setSidebarOpen(false);
+      window.dispatchEvent(new CustomEvent('safemap:pick-view', { detail: { on: true } }));
       this.mapManager.setPickMode((lat, lng) => {
-        document.getElementById('pickModeBanner').style.display = 'none';
-        if (this.sidebarWasOpen) this.setSidebarOpen(true);
-        this.reportCoords = { lat: parseFloat(lat.toFixed(5)), lng: parseFloat(lng.toFixed(5)) };
-        this.renderReportLocation();
-        this.openModal('reportModal');
+        this.finishPick({ lat: parseFloat(lat.toFixed(5)), lng: parseFloat(lng.toFixed(5)) });
       });
     });
-
-    document.getElementById('btnCancelPick')?.addEventListener('click', () => this.cancelPick());
-
-    document.getElementById('btnReportUseGPS')?.addEventListener('click', async () => {
-      const display = document.getElementById('reportLocationDisplay');
-      if (display) display.textContent = t('location.finding');
-      try {
-        this.reportCoords = { ...this.rememberPosition(await this.getPosition()) };
-      } catch (e) {
-        this.showToast(t('location.unavailable'));
-      }
-      this.renderReportLocation();
-    });
-
-    document.getElementById('btnSaveReport')?.addEventListener('click', () => {
-      if (!this.reportCoords) {
-        this.showToast(t('report.needLocation'));
-        return;
-      }
-      const report = {
-        id: `r-${Date.now()}`,
-        lat: this.reportCoords.lat,
-        lng: this.reportCoords.lng,
-        category: document.getElementById('reportCategory').value,
-        description: document.getElementById('reportDescription').value.trim().slice(0, 500),
-        timestamp: new Date().toISOString()
-      };
-      let stored = [];
-      try { stored = JSON.parse(localStorage.getItem(REPORTS_STORAGE_KEY) || '[]'); } catch (e) { stored = []; }
-      stored.push(report);
-      localStorage.setItem(REPORTS_STORAGE_KEY, JSON.stringify(stored));
-      this.mapManager.loadCrowdsourcedHazards();
-      this.mapManager.toggleLayer('crowdsourced', true);
-      this.closeModal('reportModal');
-      this.showToast(t('report.saved'));
-    });
   }
 
-  openReport() {
-    this.reportCoords = null;
-    const desc = document.getElementById('reportDescription');
-    if (desc) desc.value = '';
-    this.renderReportLocation();
-    this.openModal('reportModal');
-  }
-
-  cancelPick() {
+  finishPick(result) {
     this.mapManager.setPickMode(null);
     document.getElementById('pickModeBanner').style.display = 'none';
     if (this.sidebarWasOpen) this.setSidebarOpen(true);
-    this.openModal('reportModal');
+    window.dispatchEvent(new CustomEvent('safemap:pick-view', { detail: { on: false } }));
+    const resolve = this.pickResolve;
+    this.pickResolve = null;
+    resolve?.(result);
   }
 
-  renderReportLocation() {
-    const display = document.getElementById('reportLocationDisplay');
-    if (!display) return;
-    display.textContent = this.reportCoords
-      ? `${this.reportCoords.lat}, ${this.reportCoords.lng}`
-      : t('report.noLocation');
-  }
-
-  // ---------------------------------------------------------------------------
-  // India: commute route inspector
-  // ---------------------------------------------------------------------------
-  populateRouteSelect() {
-    const select = document.getElementById('routePresetSelect');
-    if (!select) return;
-    const value = select.value;
-    select.innerHTML = `<option value="">${t('routes.choose')}</option>` +
-      POPULAR_COMMUTE_ROUTES.map(r => `<option value="${r.id}">${r.city}: ${r.name}</option>`).join('');
-    select.value = value;
-    if (this.currentRoute) this.renderRouteAssessment();
-  }
-
-  renderRouteAssessment() {
-    const r = this.currentRoute;
-    const card = document.getElementById('routeAssessmentCard');
-    if (!r) {
-      if (card) card.style.display = 'none';
-      return;
-    }
-    const segmentKey = { Safe: 'segment.safe', Caution: 'segment.caution' };
-    document.getElementById('rNameDisplay').textContent = r.name;
-    document.getElementById('rMetaDisplay').textContent = t('routes.meta', { km: fmtNum(r.distanceKm), min: fmtNum(r.estimatedMin) });
-    const scoreEl = document.getElementById('rScoreNum');
-    scoreEl.textContent = `${fmtNum(r.safetyScore)}/100`;
-    scoreEl.style.color = r.safetyScore >= 75 ? 'var(--status-safe)' : (r.safetyScore >= 60 ? 'var(--status-warn)' : 'var(--status-danger)');
-    document.getElementById('rVerdictBanner').textContent = r.verdict;
-    document.getElementById('rSegmentsContainer').innerHTML = r.segments.map(s => {
-      const badgeClass = s.status === 'Safe' ? 'safe' : (s.status === 'Caution' ? 'caution' : 'danger');
-      return `
-        <div class="segment-item">
-          <div>
-            <span class="segment-name">${s.name}</span>
-            <div class="segment-meta">${t('routes.segmentMeta', { lighting: s.lighting, pickets: fmtNum(s.policePickets) })}</div>
-          </div>
-          <span class="segment-badge ${badgeClass}">${segmentKey[s.status] ? t(segmentKey[s.status]) : s.status}</span>
-        </div>
-      `;
-    }).join('');
-    document.getElementById('rAdvisoryText').innerHTML = `<b>${t('routes.riskiestHours')}</b> ${r.peakVulnerabilityHours}<br/>${r.safetyTips}`;
-    if (card) card.style.display = 'flex';
-  }
-
-  setupRouteInspectorModal() {
-    const select = document.getElementById('routePresetSelect');
-    if (!select) return;
-
-    this.populateRouteSelect();
-    select.addEventListener('change', (e) => {
-      this.currentRoute = POPULAR_COMMUTE_ROUTES.find(r => r.id === e.target.value) || null;
-      this.renderRouteAssessment();
-    });
-
-    if (POPULAR_COMMUTE_ROUTES.length > 0) {
-      select.value = POPULAR_COMMUTE_ROUTES[0].id;
-      select.dispatchEvent(new Event('change'));
-    }
-
-    document.getElementById('btnPlotRouteOnMap')?.addEventListener('click', () => {
-      if (!this.currentRoute) return;
-      this.mapManager.drawCommuteRoute(this.currentRoute);
-      this.closeModal('routeInspectorModal');
-      this.showToast(t('routes.showing', { name: this.currentRoute.name }));
-    });
-
-    document.getElementById('btnClearRouteMap')?.addEventListener('click', () => {
-      this.mapManager.clearActiveRoute();
-      this.showToast(t('routes.cleared'));
-    });
+  cancelPick() {
+    if (this.pickResolve || this.mapManager.pickCallback) this.finishPick(null);
   }
 
   // ---------------------------------------------------------------------------
@@ -1523,14 +1267,7 @@ class SafeMapApp {
     const cB = METRO_CITIES_DATA.find(m => m.id === selB.value);
     if (!cA || !cB) return;
 
-    const sortedMetros = [...METRO_CITIES_DATA].sort((a, b) => b.safetyScore - a.safetyScore);
-    const rankA = sortedMetros.findIndex(m => m.id === cA.id) + 1;
-    const rankB = sortedMetros.findIndex(m => m.id === cB.id) + 1;
-
-    const renderCityCard = (c, rank, dotClass) => {
-      const badgeClass = c.riskTier === 'High Vigilance' ? 'danger' : (c.riskTier === 'Moderate Caution' ? 'caution' : 'safe');
-      const scoreColor = c.safetyScore >= 75 ? '#10b981' : (c.safetyScore >= 60 ? '#f59e0b' : '#f43f5e');
-      return `
+    const renderCityCard = (c, dotClass) => `
         <div class="comp-result-card">
           <div class="comp-card-header">
             <div>
@@ -1538,23 +1275,17 @@ class SafeMapApp {
                 <span class="comp-dot ${dotClass}"></span>
                 <h4 class="comp-city-title">${c.name}</h4>
               </div>
-              <span class="comp-city-sub">${c.state} · ${t('analytics.rank', { rank: fmtNum(rank), total: fmtNum(METRO_CITIES_DATA.length) })}</span>
+              <span class="comp-city-sub">${c.state}</span>
             </div>
-            <span class="segment-badge ${badgeClass}">${tierLabel(c.riskTier)}</span>
           </div>
-
-          <div class="meter-bar-track">
-            <div class="meter-bar-fill" style="width: ${c.safetyScore}%; background: ${scoreColor};"></div>
-          </div>
-
           <div class="comp-metrics-grid">
-            <div class="comp-metric-box">
-              <span class="c-label">${t('metric.safetyScore')}</span>
-              <span class="c-value" style="color:${scoreColor}">${fmtNum(c.safetyScore)}<small style="font-size:10px; opacity:0.7;">/100</small></span>
-            </div>
             <div class="comp-metric-box">
               <span class="c-label">${t('metric.crimeRate')}</span>
               <span class="c-value">${fmtNum(c.crimeRate)}<small style="font-size:10px; opacity:0.7;">${t('unit.perLakh')}</small></span>
+            </div>
+            <div class="comp-metric-box">
+              <span class="c-label">${t('metric.cases')}</span>
+              <span class="c-value">${fmtNum(c.totalCases)}</span>
             </div>
             <div class="comp-metric-box">
               <span class="c-label">${t('metric.assault')}</span>
@@ -1565,32 +1296,20 @@ class SafeMapApp {
               <span class="c-value">${fmtNum(c.sec354DStalking)}</span>
             </div>
           </div>
-
-          <div class="comp-card-footer">
-            <span>${t('metric.avgResponse')}: <b>~${fmtNum(c.avgPoliceResponseTimeMin)} ${t('unit.min')}</b></span>
-            <span>${t('metric.pinkBooths')}: <b>${fmtNum(c.pinkBoothsActive)}</b></span>
-          </div>
         </div>
       `;
-    };
 
-    compGrid.innerHTML = renderCityCard(cA, rankA, 'dot-a') + renderCityCard(cB, rankB, 'dot-b');
+        compGrid.innerHTML = renderCityCard(cA, 'dot-a') + renderCityCard(cB, 'dot-b');
 
     const banner = document.getElementById('compareDeltaBanner');
     if (banner) {
-      const scoreDiff = Math.abs(cA.safetyScore - cB.safetyScore);
       const rateDiff = Math.abs(cA.crimeRate - cB.crimeRate);
-      const saferCity = cA.safetyScore >= cB.safetyScore ? cA : cB;
-      const otherCity = saferCity === cA ? cB : cA;
-      const rateKey = saferCity.crimeRate <= otherCity.crimeRate ? 'analytics.rateLower' : 'analytics.rateHigher';
-
+      const higher = cA.crimeRate >= cB.crimeRate ? cA : cB;
+      const lower = higher === cA ? cB : cA;
       banner.innerHTML = cA.id === cB.id ? '' : `
         <div class="delta-text">
-          ${scoreDiff === 0
-            ? t('analytics.sameScore', { a: `<b>${cA.name}</b>`, b: `<b>${cB.name}</b>` })
-            : t('analytics.scoresHigher', { safer: `<b>${saferCity.name}</b>`, points: `<b>${fmtNum(scoreDiff)}</b>`, other: otherCity.name })}
-          ${t(rateKey, { diff: `<b>${fmtNum(rateDiff, { maximumFractionDigits: 1 })}</b>` })}
-          ${t('analytics.responseCompare', { a: cA.name, aMin: fmtNum(cA.avgPoliceResponseTimeMin), b: cB.name, bMin: fmtNum(cB.avgPoliceResponseTimeMin) })}
+          <b>${higher.name}</b> has a reported-crime rate ${fmtNum(rateDiff, { maximumFractionDigits: 1 })} per lakh women higher than <b>${lower.name}</b>.
+          Reporting practices differ between cities, so this compares what was recorded, not how safe each place is.
         </div>
       `;
     }
@@ -1607,18 +1326,15 @@ class SafeMapApp {
           <th>#</th>
           <th>${t('table.city')}</th>
           <th>${t('table.state')}</th>
-          <th>${t('metric.safetyScore')}</th>
           <th>${t('metric.cases')}</th>
           <th>${t('table.ratePerLakh')}</th>
           <th>${t('table.sec354')}</th>
           <th>${t('table.sec354d')}</th>
-          <th>${t('table.safeCity')}</th>
         </tr>
       `;
 
       const list = [...METRO_CITIES_DATA];
-      if (this.analyticsSort === 'safety-desc') list.sort((a, b) => b.safetyScore - a.safetyScore);
-      else if (this.analyticsSort === 'safety-asc') list.sort((a, b) => a.safetyScore - b.safetyScore);
+      if (false) { /* no composite ranking */ }
       else if (this.analyticsSort === 'rate-desc') list.sort((a, b) => b.crimeRate - a.crimeRate);
       else if (this.analyticsSort === 'assault-desc') list.sort((a, b) => b.sec354StreetAssault - a.sec354StreetAssault);
       else if (this.analyticsSort === 'name-asc') list.sort((a, b) => a.name.localeCompare(b.name));
@@ -1628,21 +1344,18 @@ class SafeMapApp {
       );
 
       tbody.innerHTML = filtered.map((m, idx) => {
-        const scoreColor = m.safetyScore >= 75 ? 'var(--status-safe)' : (m.safetyScore >= 60 ? 'var(--status-warn)' : 'var(--status-danger)');
         return `
           <tr>
             <td class="rank-cell">${fmtNum(idx + 1)}</td>
             <td><b>${m.name}</b></td>
             <td>${m.state}</td>
-            <td><b style="color:${scoreColor}">${fmtNum(m.safetyScore)}</b></td>
             <td>${fmtNum(m.totalCases)}</td>
             <td>${fmtNum(m.crimeRate)}</td>
             <td>${fmtNum(m.sec354StreetAssault)}</td>
             <td>${fmtNum(m.sec354DStalking)}</td>
-            <td class="status-cell" title="${m.safeCityStatus}"><span>${m.safeCityStatus}</span></td>
           </tr>
         `;
-      }).join('') || `<tr class="table-empty-row"><td colspan="9">${t('table.noCities')}</td></tr>`;
+      }).join('') || `<tr class="table-empty-row"><td colspan="7">${t('table.noCities')}</td></tr>`;
     } else {
       thead.innerHTML = `
         <tr>
@@ -1653,14 +1366,11 @@ class SafeMapApp {
           <th>${t('metric.cases')}</th>
           <th>${t('table.sec354')}</th>
           <th>${t('metric.chargesheet')}</th>
-          <th>${t('table.tier')}</th>
         </tr>
       `;
 
       const list = [...ALL_STATES_DATA];
-      if (this.analyticsSort === 'safety-desc') list.sort((a, b) => a.rate - b.rate);
-      else if (this.analyticsSort === 'safety-asc') list.sort((a, b) => b.rate - a.rate);
-      else if (this.analyticsSort === 'rate-desc') list.sort((a, b) => b.rate - a.rate);
+      if (this.analyticsSort === 'rate-desc') list.sort((a, b) => b.rate - a.rate);
       else if (this.analyticsSort === 'assault-desc') list.sort((a, b) => b.sec354 - a.sec354);
       else if (this.analyticsSort === 'name-asc') list.sort((a, b) => a.name.localeCompare(b.name));
 
@@ -1669,21 +1379,18 @@ class SafeMapApp {
       );
 
       tbody.innerHTML = filtered.map((s, idx) => {
-        const tierBadgeClass = s.tier === 'High Vigilance' ? 'danger' : (s.tier === 'Moderate Caution' ? 'caution' : 'safe');
-        const rateColor = s.rate > 100 ? '#f43f5e' : (s.rate > 60 ? '#f59e0b' : '#10b981');
         return `
           <tr>
             <td class="rank-cell">${fmtNum(idx + 1)}</td>
             <td><b>${s.name}</b></td>
             <td><span class="filter-chip" style="font-size:10px; padding:2px 8px; min-height:auto;">${s.code}</span></td>
-            <td><b style="color:${rateColor}">${fmtNum(s.rate)}</b></td>
+            <td><b>${fmtNum(s.rate)}</b></td>
             <td>${fmtNum(s.cases)}</td>
             <td>${fmtNum(s.sec354)}</td>
             <td>${fmtNum(s.chargesheetPct)}%</td>
-            <td><span class="segment-badge ${tierBadgeClass}">${tierLabel(s.tier)}</span></td>
           </tr>
         `;
-      }).join('') || `<tr class="table-empty-row"><td colspan="8">${t('table.noStates')}</td></tr>`;
+      }).join('') || `<tr class="table-empty-row"><td colspan="6">${t('table.noStates')}</td></tr>`;
     }
   }
 
@@ -1706,21 +1413,8 @@ class SafeMapApp {
   }
 
   showToast(message) {
-    const container = document.getElementById('toastContainer');
-    if (!container) return;
-    const toast = document.createElement('div');
-    toast.className = 'toast';
-    toast.textContent = message;
-    container.appendChild(toast);
-    setTimeout(() => {
-      toast.style.opacity = '0';
-      setTimeout(() => toast.remove(), 300);
-    }, 3500);
+    toast(message);
   }
 }
 
-// Start application when DOM is ready
-document.addEventListener('DOMContentLoaded', () => {
-  const app = new SafeMapApp();
-  app.init();
-});
+export const app = new SafeMapApp();

@@ -1,0 +1,317 @@
+/**
+ * Browser tests against the built app served by the real SafeMap server.
+ * Run: npm run test:e2e   (builds first). Uses Microsoft Edge or Chrome through playwright-core.
+ */
+import { test, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import crypto from 'node:crypto';
+import { chromium } from 'playwright-core';
+import { loadConfig } from '../../server/config.js';
+import { createServer } from '../../server/app.js';
+
+let srv, base, browser, tmp;
+const errors = [];
+
+before(async () => {
+  tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'safemap-e2e-'));
+  const config = loadConfig({ DATA_DIR: tmp, DATA_ENCRYPTION_KEY: crypto.randomBytes(32).toString('base64'), ADMIN_EMAILS: 'admin@example.com', DIST_DIR: path.resolve('dist') }, process.cwd());
+  srv = createServer(config);
+  await new Promise(r => srv.server.listen(0, '127.0.0.1', r));
+  base = `http://127.0.0.1:${srv.server.address().port}`;
+  browser = await chromium.launch({ channel: 'msedge', headless: true });
+});
+
+after(async () => {
+  await browser?.close();
+  await new Promise(r => srv.server.close(r));
+  fs.rmSync(tmp, { recursive: true, force: true });
+});
+
+async function newPage(opts = {}) {
+  const context = await browser.newContext({ viewport: { width: 1280, height: 800 }, serviceWorkers: 'allow', ...opts });
+  const page = await context.newPage();
+  page.on('pageerror', e => errors.push(`pageerror: ${e.message}`));
+  page.on('console', m => { if (m.type() === 'error' && !/Failed to load resource|net::ERR|fonts\.g|arcgisonline|tile/.test(m.text())) errors.push(`console: ${m.text()}`); });
+  return { page, context };
+}
+
+const go = async (page, hash) => { await page.goto(`${base}/#/${hash}`); await page.waitForSelector('.page-title, #map', { state: 'attached' }); };
+
+test('every view renders without script errors', async () => {
+  const { page, context } = await newPage();
+  for (const v of ['home', 'plan', 'plan/routes', 'emergency', 'reports', 'reports/guidelines', 'guides', 'notes', 'assistant', 'search', 'settings', 'feedback']) {
+    await go(page, v);
+    await page.waitForSelector('#viewRoot .page-title');
+    assert.ok((await page.textContent('#viewRoot .page-title')).length > 2, v);
+  }
+  assert.deepEqual(errors, []);
+  await context.close();
+});
+
+test('map view shows the Leaflet map and the retired unverified layers are gone', async () => {
+  const { page, context } = await newPage();
+  await go(page, 'map');
+  await page.waitForSelector('.leaflet-container');
+  assert.ok(await page.isVisible('#viewMap'));
+  assert.equal(await page.locator('[data-filter="darkspots"], [data-filter="hotspots"], [data-filter="infrastructure"]').count(), 0);
+  assert.equal(await page.locator('.m-score-tag:has-text("/100")').count(), 0);
+  await context.close();
+});
+
+test('emergency center: contact validation, saving, primary, persistence, prepared message', async () => {
+  const { page, context } = await newPage();
+  await go(page, 'emergency');
+  await page.click('#btnAddContact');
+  await page.fill('#cName', 'Asha');
+  await page.fill('#cPhone', 'not a number');
+  await page.click('#cForm button[type=submit]');
+  assert.match(await page.textContent('#cPhone-err'), /digits/);
+  await page.fill('#cPhone', '+44 7700 900123');
+  await page.click('#cForm button[type=submit]');
+  await page.waitForSelector('text=Asha');
+  assert.equal(await page.locator('.card:has(#h-contacts) .q-badge:has-text("Primary")').count(), 1, 'first contact becomes primary');
+  const msg = await page.inputValue('#msgText');
+  assert.match(msg, /I need help/);
+  assert.match(msg, /could not get my location|My location/);
+  assert.ok(await page.locator('a[href^="sms:"]').count() >= 1);
+  assert.match(await page.getAttribute('a[href^="sms:"]', 'href'), /^sms:\+447700900123/);
+  await page.reload();
+  await page.waitForSelector('text=Asha');
+  // No fake claims: the page states that nothing is sent automatically
+  assert.match(await page.textContent('#viewRoot'), /never sends anything for you/);
+  await context.close();
+});
+
+test('emergency numbers show their source and never claim to be verified without a date', async () => {
+  const { page, context } = await newPage();
+  await go(page, 'emergency');
+  await page.selectOption('#countrySel', 'ES');
+  await page.waitForSelector('.number-tile');
+  const text = await page.textContent('#h-numbers + * , #viewRoot');
+  assert.ok(!/Official source/.test(await page.locator('.number-tile').first().locator('xpath=..').textContent()));
+  assert.match(await page.locator('.q-line').first().textContent(), /Source:/);
+  await context.close();
+});
+
+test('guides: 13 guides, each with the five required sections', async () => {
+  const { page, context } = await newPage();
+  await go(page, 'guides');
+  assert.equal(await page.locator('a.link-card').count(), 13);
+  await page.click('a.link-card >> nth=1');
+  for (const h of ['Immediate priorities', 'Step by step', 'Things to avoid', 'Contact emergency services if', 'Safety reminders']) {
+    assert.ok(await page.locator(`h2:has-text("${h}")`).count() === 1, h);
+  }
+  await context.close();
+});
+
+test('notes: create, search, edit, delete, persist', async () => {
+  const { page, context } = await newPage();
+  await go(page, 'notes');
+  await page.click('#btnNewNote');
+  await page.click('#nForm button[type=submit]');
+  assert.ok(await page.isVisible('#nTitle-err'));
+  await page.fill('#nTitle', 'Hotel address');
+  await page.fill('#nBody', 'Calle Mayor 5, Madrid');
+  await page.click('#nForm button[type=submit]');
+  await page.waitForSelector('article:has-text("Calle Mayor")');
+  await page.fill('#nq', 'zzz');
+  assert.equal(await page.locator('article').count(), 0);
+  await page.fill('#nq', 'madrid');
+  assert.equal(await page.locator('article').count(), 1);
+  await page.reload();
+  await page.waitForSelector('article:has-text("Hotel address")');
+  await page.click('[data-edit]');
+  await page.fill('#nTitle', 'Hotel (updated)');
+  await page.click('#nForm button[type=submit]');
+  await page.waitForSelector('article:has-text("Hotel (updated)")');
+  await page.click('[data-del]');
+  await page.click('[data-act="yes"]');
+  await page.waitForSelector('text=No notes yet');
+  await context.close();
+});
+
+test('travel planner: save a trip, tick checklist, progress persists after reload', async () => {
+  const { page, context } = await newPage();
+  await go(page, 'plan/trip/new');
+  await page.fill('#tDest', 'Lisbon');
+  await page.fill('#tStart', '2030-05-01');
+  await page.fill('#tEnd', '2030-04-01');
+  await page.click('#tripForm button[type=submit]');
+  assert.match(await page.textContent('#tEnd-err'), /before the start/);
+  await page.fill('#tEnd', '2030-05-08');
+  await page.check('[data-opt="international"]');
+  await page.click('#tripForm button[type=submit]');
+  await page.waitForSelector('text=Preparation checklist');
+  assert.ok(await page.locator('label:has-text("Visa or entry requirements")').count() === 1, 'international items added');
+  await page.check('[data-check="doc-id"]');
+  await page.reload();
+  await page.waitForSelector('text=Preparation checklist');
+  assert.ok(await page.isChecked('[data-check="doc-id"]'));
+  await go(page, 'plan');
+  await page.waitForSelector('a.link-card:has-text("Lisbon")');
+  await context.close();
+});
+
+test('assistant: guide answer, emergency number with provenance, refuses to rate a place, no live data claims', async () => {
+  const { page, context } = await newPage();
+  await go(page, 'assistant');
+  const ask = async (q) => { await page.fill('#askBox', q); await page.click('#askForm button[type=submit]'); await page.waitForTimeout(150); return page.textContent('.msg.bot:last-of-type'); };
+  assert.match(await ask('I lost my phone'), /Losing your phone/);
+  assert.match(await ask('emergency number in Spain'), /unverified public list|official source/);
+  assert.match(await ask('Is Paris safe?'), /can't rate how safe a place is/);
+  assert.match(await ask('any crime incidents right now?'), /No live safety information/);
+  assert.match(await ask('what is the meaning of life'), /don't have a guide for that/);
+  await context.close();
+});
+
+test('community reports: validation, submit, appears as unverified, duplicate merges, status tracking', async () => {
+  const { page, context } = await newPage();
+  await go(page, 'reports');
+  await page.click('#btnNewReport');
+  await page.click('#rForm button[type=submit]');
+  assert.ok(await page.isVisible('#rCat-err'));
+  await page.selectOption('#rCat', 'lighting');
+  // choose location by typing coordinates through the map-free path: use geolocation permission
+  await context.grantPermissions(['geolocation']);
+  await context.setGeolocation({ latitude: 51.5007, longitude: -0.1246 });
+  await page.click('[data-act="gps"]');
+  await page.waitForSelector('text=Using your location');
+  await page.fill('#rDesc', 'Street lamp out on the footpath. Call 07700 900123 for details');
+  await page.check('#rAgree');
+  await page.click('#rForm button[type=submit]');
+  await page.waitForSelector('text=Report submitted');
+  await page.click('[data-tab="mine"]');
+  await page.waitForSelector('text=Poorly lit location');
+  await page.click('[data-tab="browse"]');
+  await page.waitForSelector('article:has-text("Poorly lit location")');
+  const card = await page.textContent('article:has-text("Poorly lit location")');
+  assert.match(card, /Community report, unverified/);
+  assert.ok(!card.includes('07700'), 'phone number removed');
+  assert.match(card, /not a confirmed incident/);
+  await context.close();
+});
+
+test('search finds notes, guides and emergency info across types', async () => {
+  const { page, context } = await newPage();
+  await go(page, 'notes');
+  await page.click('#btnNewNote'); await page.fill('#nTitle', 'Spare key location'); await page.fill('#nBody', 'with neighbour'); await page.click('#nForm button[type=submit]');
+  await go(page, 'search');
+  await page.fill('#sq', 'neighbour');
+  await page.waitForSelector('.search-hit:has-text("Spare key location")');
+  await page.fill('#sq', 'passport');
+  await page.waitForSelector('.search-hit:has-text("Losing important documents")');
+  await page.click('[data-type="emergency"]');
+  await page.fill('#sq', 'Spain');
+  await page.waitForSelector('.search-hit:has-text("Emergency numbers: Spain")');
+  await context.close();
+});
+
+test('accounts: register, sync to server (encrypted), sign out, sign in on a new device restores data', async () => {
+  const a = await newPage();
+  await go(a.page, 'emergency');
+  await a.page.click('#btnAddContact'); await a.page.fill('#cName', 'Sync Sam'); await a.page.fill('#cPhone', '+1 555 010 9999'); await a.page.click('#cForm button[type=submit]');
+  await go(a.page, 'settings');
+  await a.page.click('[data-auth="register"]');
+  await a.page.fill('#aEmail', 'sam@example.com'); await a.page.fill('#aPass', 'correct horse battery');
+  await a.page.click('#aSubmit');
+  await a.page.waitForSelector('text=Signed in as');
+  await a.page.check('#syncOn');
+  await a.page.waitForSelector('text=Last synced');
+  const raw = srv.db.prepare("SELECT payload FROM user_data WHERE collection = 'contacts'").get().payload;
+  assert.ok(!raw.includes('Sync Sam'));
+  await a.context.close();
+
+  const b = await newPage();
+  await go(b.page, 'settings');
+  await b.page.fill('#aEmail', 'sam@example.com'); await b.page.fill('#aPass', 'wrong password!!');
+  await b.page.click('#aSubmit');
+  await b.page.waitForSelector('text=Incorrect email or password');
+  await b.page.fill('#aPass', 'correct horse battery'); await b.page.click('#aSubmit');
+  await b.page.waitForSelector('text=Signed in as');
+  await b.page.check('#syncOn');
+  await b.page.waitForSelector('text=Last synced');
+  await go(b.page, 'emergency');
+  await b.page.waitForSelector('text=Sync Sam');
+  await b.context.close();
+});
+
+test('admin area is hidden from normal users and works for admins', async () => {
+  const u = await newPage();
+  await go(u.page, 'admin');
+  assert.match(await u.page.textContent('#viewRoot'), /need a moderator or administrator/);
+  assert.equal(await u.page.locator('#mainNav a[data-nav="admin"]').count(), 0);
+  await u.context.close();
+  const a = await newPage();
+  await go(a.page, 'settings');
+  await a.page.click('[data-auth="register"]'); await a.page.fill('#aEmail', 'admin@example.com'); await a.page.fill('#aPass', 'correct horse battery'); await a.page.click('#aSubmit');
+  await a.page.waitForSelector('text=Signed in as');
+  await go(a.page, 'admin');
+  await a.page.waitForSelector('.tab:has-text("Emergency info")');
+  await a.page.click('.tab:has-text("Emergency info")');
+  await a.page.click('#btnAddEm');
+  await a.page.fill('#eCountry', 'ZZ'); await a.page.fill('#eNum', '777'); await a.page.selectOption('#eStatus', 'verified');
+  await a.page.click('#emForm button[type=submit]');
+  await a.page.waitForSelector('text=Verified records need a source');
+  await a.context.close();
+});
+
+test('offline: installed shell opens without network and saved data is readable', async () => {
+  const { page, context } = await newPage();
+  await go(page, 'emergency');
+  await page.click('#btnAddContact'); await page.fill('#cName', 'Offline Olu'); await page.fill('#cPhone', '+234 800 000 0000'); await page.click('#cForm button[type=submit]');
+  await page.evaluate(() => navigator.serviceWorker.ready);
+  await page.waitForFunction(async () => (await caches.keys()).some(k => k.startsWith('safemap-shell-')));
+  await page.reload(); // let the worker take control of the page
+  await context.setOffline(true);
+  await page.reload();
+  await page.waitForSelector('text=Offline Olu');
+  assert.ok(await page.isVisible('#offlineBanner'));
+  assert.match(await page.textContent('#offlineBanner'), /offline/i);
+  await go(page, 'guides');
+  assert.equal(await page.locator('a.link-card').count(), 13);
+  // Features that need the network say so instead of pretending
+  await go(page, 'plan/routes');
+  await page.waitForSelector('#routeForm');
+  await page.click('#btnCompare');
+  assert.match(await page.textContent('#routeStatus'), /Choose both|offline/);
+  await context.setOffline(false);
+  await context.close();
+});
+
+test('mobile layout: bottom nav, no horizontal overflow, SOS reachable', async () => {
+  const { page, context } = await newPage({ viewport: { width: 375, height: 700 }, hasTouch: true });
+  for (const v of ['home', 'emergency', 'guides', 'plan']) {
+    await go(page, v);
+    const overflow = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1 || document.getElementById('viewRoot').scrollWidth > window.innerWidth + 1);
+    assert.equal(overflow, false, `horizontal overflow on ${v}`);
+  }
+  assert.ok(await page.isVisible('#bottomNav'));
+  assert.ok(!(await page.isVisible('#mainNav')));
+  await page.click('#btnEmergencySOS');
+  await page.waitForSelector('#emergencySosModal', { state: 'visible' });
+  assert.match(await page.textContent('.sos-honesty'), /does not call or alert anyone on its own/);
+  await context.close();
+});
+
+test('keyboard and accessibility basics', async () => {
+  const { page, context } = await newPage();
+  await go(page, 'home');
+  assert.equal(await page.evaluate(() => document.body.firstElementChild.className), 'skip-link');
+  await page.focus('.skip-link');
+  await page.waitForTimeout(300);
+  assert.ok((await page.locator('.skip-link').boundingBox()).y >= 0, 'skip link becomes visible on focus');
+  await page.keyboard.press('/');
+  await page.waitForSelector('#sq');
+  assert.equal(await page.evaluate(() => document.activeElement.id), 'sq');
+  // every form control on the Reports dialog has an accessible name
+  await go(page, 'reports');
+  await page.click('#btnNewReport');
+  const unnamed = await page.evaluate(() => [...document.querySelectorAll('[role=dialog] input, [role=dialog] select, [role=dialog] textarea')].filter(el => !(el.labels?.length || el.getAttribute('aria-label'))).map(el => el.id));
+  assert.deepEqual(unnamed, []);
+  await page.keyboard.press('Escape');
+  assert.equal(await page.locator('[role=dialog]').count(), 0);
+  await context.close();
+});

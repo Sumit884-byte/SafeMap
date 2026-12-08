@@ -1,22 +1,37 @@
 {
   "name": "safemap",
-  "version": "1.0.0",
-  "description": "",
-  "main": "index.js",
+  "version": "2.0.0",
+  "description": "Personal safety and travel companion: emergency tools, safety guides, route planning, community reports, offline mode.",
+  "private": true,
   "scripts": {
     "dev": "vite",
+    "dev:server": "node --watch server/index.js",
     "build": "vite build",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "start": "node server/index.js",
+    "test": "node --test \"tests/**/*.test.js\"",
+    "test:e2e": "vite build && node --test tests/e2e/app.e2e.js",
+    "keygen": "node server/cli.js keygen",
+    "grant": "node server/cli.js grant"
   },
-  "keywords": [],
-  "author": "",
+  "keywords": [
+    "safety",
+    "travel",
+    "emergency",
+    "map",
+    "pwa"
+  ],
   "license": "ISC",
   "type": "module",
+  "engines": {
+    "node": ">=22.13"
+  },
   "dependencies": {
     "leaflet": "^1.9.4",
     "lucide": "^1.49.0"
   },
   "devDependencies": {
+    "playwright-core": "^1.65.2",
     "vite": "^8.3.2"
   }
 }

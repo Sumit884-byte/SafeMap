@@ -18,7 +18,7 @@
  * https://en.wikipedia.org/wiki/List_of_emergency_telephone_numbers
  */
 
-import GLOBAL from './data/global-countries.json';
+import GLOBAL from './data/global-countries.json' with { type: 'json' };
 
 const n = (number, kind, label) => (label ? { number, kind, label } : { number, kind });
 
