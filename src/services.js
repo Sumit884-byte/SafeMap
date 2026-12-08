@@ -24,7 +24,7 @@ async function overpassAt(url, query, signal) {
   return data;
 }
 
-async function overpass(query) {
+export async function overpass(query) {
   const controllers = OVERPASS_PRIMARY.map(() => new AbortController());
   try {
     const data = await Promise.any(OVERPASS_PRIMARY.map((url, i) => overpassAt(url, query, controllers[i].signal)));

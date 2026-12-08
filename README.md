@@ -1,118 +1,154 @@
-# SafeMap 🛡️
-### Women's safety map for anywhere in the world, with India in depth
+# SafeMap
 
-**🌐 Live site:** https://safemap-beta.vercel.app
-**🎬 Demo video:** https://youtu.be/2YnUV_yI1-Y
+A personal safety and travel companion. It combines emergency tools, safety guides, trip and route planning, community reports, a built-in safety assistant and an offline mode. It works worldwide and goes deeper for India.
 
-[![SafeMap demo video](https://img.youtube.com/vi/2YnUV_yI1-Y/hqdefault.jpg)](https://youtu.be/2YnUV_yI1-Y)
+SafeMap labels where every piece of safety information comes from and how far to trust it. It does not invent scores, ratings, incidents or emergency numbers, and it never claims it has called, alerted or messaged anyone.
 
----
+## The problem
 
-## 🌍 Works worldwide
+People in unfamiliar places need three things quickly: the right emergency number, a clear next step, and a way to reach someone they trust. Many safety apps hide how reliable their data is or show confident "safety scores" that nobody can check. SafeMap shows its sources, separates verified facts from community reports and general advice, and keeps the essentials usable without internet.
 
-- **Every country**: emergency numbers for 240 countries and territories, a women's-safety profile for 199 countries, and a link to a vetted helpline directory for each. The country is guessed from the device time zone, confirmed from GPS when the user shares location, and can be changed by hand.
-- **World safety map**: countries coloured by the share of women who feel safe walking alone at night (Gallup, via the WPS Index 2025). Click a country for its profile: index rank, partner violence, legal equality, access to justice, women in parliament, maternal mortality, political violence against women. Values the index estimated from regional averages are marked "est.".
-- **Street lighting, anywhere**: lit and unlit roads plus street lamps within 1.2 km, from OpenStreetMap. Roads without a lighting tag are unknown, not dark.
-- **Official reported crime**: violent and sexual offences near a point from open police data, in England, Wales and Northern Ireland (data.police.uk), Chicago and San Francisco. Other places don't publish street-level data.
-- **SOS**: loud alarm, GPS fix, and a WhatsApp / SMS / copy message that names that country's numbers.
-- **Nearby help**: police stations and hospitals within 5 km, live from OpenStreetMap (Overpass API), with call and directions.
-- **Search any place**: worldwide place search (Photon) alongside India's own datasets; a result shows that country's emergency numbers.
-- **Community reports**: pin a dark street, deserted stop or harassment spot anywhere. Stored on the device only (no backend yet).
-- **Languages**: English, हिन्दी, Español, Français, العربية (right-to-left), Português. Auto-detected, switchable in the header. Strings live in [src/locales/](src/locales/); add a language by copying `en.js` and registering it in [src/i18n.js](src/i18n.js).
+## Features
 
-No API keys are needed. Map data © OpenStreetMap contributors.
+| Area | What it does | Works offline |
+|---|---|---|
+| Dashboard | Emergency number, readiness progress, trips, recent reports (with age), guide shortcuts, and a table of where each data set comes from | Yes (reports show a saved copy) |
+| Emergency Center | Numbers by country with source and verification status, a message you prepare and send yourself, trusted contacts (add, edit, delete, primary), optional emergency profile, readiness checklist, nearby hospitals and police | Yes, except nearby search |
+| Check-in timer | Set a time; if you do not confirm you are safe, SafeMap prompts you and fills in your prepared message. It cannot alert anyone itself and only runs while the app is open or the browser keeps the page alive | Yes |
+| Fake call | Simulated incoming call with a ringtone, to leave an uncomfortable situation. No real call is made | Yes |
+| Quick SOS | One-tap call links, loud alarm, prepared text with your location, and a plain statement of what the app can and cannot do | Yes (location needs a GPS fix) |
+| Safety guides | 13 guides (lost, followed, threats, disruptions, lost documents, lost phone, medical, disasters, unsafe accommodation, transport, night travel, scams, digital security), each with priorities, steps, things to avoid, when to call, reminders | Yes |
+| Plan: trips | Destination, dates, accommodation, transport, itinerary, a checklist that adapts to the trip (documents, arrival, return), progress | Yes |
+| Plan: routes | Real routes (walking, cycling, driving) with alternatives on a map. Per route: distance, estimated time, recorded street lighting (lit, unlit, no data) with a confidence level, nearby hospitals, police and transit, and nearby community reports. Saved routes keep their last result | Saved results only |
+| Community reports | Seven categories, location (search, GPS or map), date and time, optional photo, status, duplicate merging, "I saw this too", correction requests, history, guidelines | Reports queue offline and send later |
+| Assistant | Answers from SafeMap's guides and emergency records, builds checklists, looks up numbers, refuses to rate a place, says when it has no data. Optional generative answers if the server has an AI key (opt-in per question, labelled unverified) | Built-in assistant: yes |
+| Notes | Addresses, accommodation, travel, transport, emergency instructions; categories, search, edit, delete | Yes |
+| Search | One search over guides, emergency info, reports, trips and notes, with type filters | Yes |
+| Map | The original SafeMap map: world safety index, police and hospitals, street lighting, street audit, official police crime data where published, India city and state figures | No |
+| Settings | Account, optional sync, location permission explanation, install, export, import, delete | Yes |
+| Admin | Report moderation, feedback, emergency data with sources, data-quality counts, roles, audit log | No |
 
-### Refreshing the country data
+Languages: the original map and SOS screens keep their six languages (English, Hindi, Spanish, French, Arabic, Portuguese). The new screens are English only.
 
-`python3 scripts/build_global_data.py` rebuilds `src/data/global-countries.json` and `public/data/world.geojson` from:
-- Georgetown Institute for Women, Peace and Security, **WPS Index 2025**
-- Wikipedia, **List of emergency telephone numbers** (CC BY-SA 4.0; each row cites its source)
-- **Natural Earth** country boundaries (public domain)
+## Information quality
 
-Downloads are cached in `scripts/.cache/`; delete it to fetch fresh copies. Hand-checked numbers in [src/countries.js](src/countries.js) take priority over the generated ones.
+Every record carries one of these labels (`src/core/quality.js`):
 
-## 🇮🇳 India in depth (SurakshaMap)
+- **Official source**: named source and a verification date.
+- **Community report, reviewed** or **unverified**: submitted by people; unverified until a moderator reviews it, and never shown as a confirmed incident.
+- **Compiled list**: SafeMap's curated emergency numbers (no verification date) and India NCRB figures compiled in this repository, not re-checked against the original tables.
+- **Public list**: numbers taken from Wikipedia's list.
+- **OpenStreetMap**: volunteer-mapped; missing data means unknown, not absent.
+- **General guidance**, **Estimate**, **Outdated**.
 
-*Grounded in datasets from the National Crime Records Bureau (NCRB - Crime in India) and the Ministry of Home Affairs (MHA) Safe City Project under the Nirbhaya Fund.*
+Administrators can add emergency records that override the built-in ones. A record can only be marked verified with a source and a date.
 
-**SurakshaMap**, SafeMap's India section, is an interactive, high-detail women safety map designed to visualize, evaluate, and navigate public spaces, roads, and commute corridors across India with a special focus on road-level crimes against women:
+## What was removed
 
-1. **National Crime Records Bureau (NCRB) "Crime in India" Statistics**:
-   - **Assault on Women with Intent to Outrage Modesty** (IPC Section 354 / BNS Section 74 & 75): Over 83,891 cases recorded nationwide.
-   - **Stalking on Roads & Transit** (IPC Section 354D / BNS Section 78): 9,410+ registered cases.
-   - **Insult to Modesty in Public Places / Eve-Teasing** (IPC Section 509 / BNS Section 79): 8,960+ registered cases.
-   - **Kidnapping & Abduction from Roads/Transit** (IPC Section 363, 366 / BNS Section 137).
-   - **Chargesheeting & Conviction Rates** across all 36 Indian States and Union Territories.
-2. **19 Major Metropolitan Cities (Table 3A NCRB)**:
-   - Delhi NCT, Mumbai, Bengaluru, Hyderabad, Kolkata, Chennai, Jaipur, Lucknow, Ahmedabad, Pune, Kanpur, Patna, Surat, Nagpur, Indore, Bhopal, Ghaziabad, Kochi, Coimbatore.
-3. **MHA Safe City Project Infrastructure**:
-   - Pink Police Booths & All-Women Police Outposts
-   - Emergency Response Support System (ERSS 112) with average PCR dispatch response times
-   - AI CCTV Surveillance Corridors & Video Panic SOS Islands
-   - Street Lighting Audits identifying hazardous Dark Spots (<5 Lux)
+Earlier versions displayed composite "safety scores", risk tiers, route verdicts, dark-spot lux readings and police-booth locations for India with no citation. They could not be verified, so the road hotspots, safety infrastructure, dark spots, preset commute routes and all scores and tiers were deleted. City and state crime counts remain, labelled as compiled.
 
----
+## Architecture
 
-## 🚀 Key Features
-
-### 1. Interactive Multi-Layer Map (CartoDB Dark Matter / Night Vision)
-- **State-Level Bubble Choropleths**: Visualizing per-capita crime rates and chargesheeting efficiency.
-- **19 Metros Pulse Badges**: Color-coded risk tiers (*High Vigilance*, *Moderate Caution*, *Relatively Safer*) with composite safety scores (0-100).
-- **High-Vulnerability Road Stretches**: Glowing highlighted polylines covering notorious transit corridors (e.g., Delhi Outer Ring Road, Mumbai Kurla-LBS link, Bengaluru Silk Board junction, Lucknow Charbagh perimeter).
-- **Safe City Infrastructure**: Exact locations of Pink Booths, 112 Emergency SOS Poles, and Women Helpdesks.
-- **Dark Spots Layer**: Flagged low-illumination areas (<5 Lux) requiring municipal streetlight remediation.
-
-### 2. 🛣️ Safe Commute Route Inspector
-- Select or evaluate high-traffic commute corridors (e.g. Gurugram Cyber City to Saket, Andheri East to BKC, Electronic City to Koramangala, Hazratganj to Gomti Nagar).
-- Turn-by-turn safety analysis rating illumination, CCTV coverage, and police pickets.
-- Directly plot highlighted safe corridors onto the live map.
-
-### 3. 🚨 National Emergency SOS Dispatch
-- **Synthesized Audio Distress Siren**: Web Audio API two-tone acoustic alert to deter perpetrators and attract public attention.
-- **High-Precision GPS Location Fix**: Automatically detects device coordinates.
-- **1-Click WhatsApp & SMS Alert**: Formats an instant emergency dispatch message with a live Google Maps pin.
-- **One-Tap Direct Dialing**:
-  - `112`: National Emergency (ERSS)
-  - `1091`: National Women Helpline
-  - `181`: Women in Distress (Ministry of WCD)
-  - `1090`: UP Police Women Power Line
-  - `103`: Mumbai Police Nirbhaya Squad
-
-### 4. ⚖️ Legal Protections Guide (BNS / IPC & CrPC)
-- **Zero FIR Right** (Sec 173 BNSS / 154 CrPC): Mandatory registration regardless of jurisdiction.
-- **Right Against Arrest After Sunset** (Sec 43(5) BNSS / 46(4) CrPC).
-- **Free Legal Aid** under Article 39A & NALSA.
-- **In-Camera Statement Recording** by female magistrates.
-
-### 5. 👥 Crowdsourced Safety Audit ("Report a Dark Spot")
-- Citizens can report broken streetlights, deserted bus stops, or eve-teasing hangout spots.
-- Pinpoint coordinates by clicking directly on the map.
-- Reports are persisted to browser local storage and rendered dynamically.
-
----
-
-## 🛠️ Technology Stack & Running Locally
-
-- **Runtime**: Node.js & Vite
-- **Mapping Engine**: Leaflet.js with CartoDB Dark Matter / Voyager & Esri Satellite tiles
-- **Audio Engine**: Web Audio API (real-time frequency synthesis)
-- **Styling**: Pure Modern Vanilla CSS (tokens, glassmorphism, responsive drawer, CSS animations)
-
-### To start the local server:
-```bash
-npm run dev
 ```
-Open [http://localhost:5173/](http://localhost:5173/) in your web browser.
-
-## 🎬 Demo video
-
-`video/safemap-demo.mp4` is a 3-minute narrated demo built from real screenshots of the app (`video/shots/`).
-Rebuild it with:
-```bash
-python3 -m venv video/.venv && video/.venv/bin/pip install kokoro-onnx soundfile numpy matplotlib pillow
-video/.venv/bin/python video/make_video.py
+index.html, src/        Vite single-page app, vanilla JS, Leaflet
+  main.js, shell.js     boot, hash router, navigation, offline banner
+  app.js, map.js        original map controller (map view, SOS dialog)
+  views/                dashboard, emergency, guides, plan, routes, reports, notes,
+                        assistant, search, settings, feedback, admin (lazy loaded)
+  core/                 store (local-first), api, sync, quality labels, html escaping,
+                        dialogs, location picker, report data
+  content/              guides, checklists, emergency records with provenance
+  assistant/engine.js   offline retrieval assistant (pure, tested)
+  routing.js            route fetching and lighting analysis (pure parts tested)
+  sw-template.js        service worker, built into dist/sw.js
+server/                 Node HTTP server, no framework, no runtime dependencies
+  app.js                router, CSRF, rate limits, security headers, static files
+  handlers/             auth, reports, sync, admin, misc
+  db.js                 SQLite schema (built-in node:sqlite)
+tests/                  server and unit tests; tests/e2e browser tests
 ```
-It needs ffmpeg and the Kokoro TTS model files in `~/.cache/kokoro-onnx` (see the comments in `video/narrated_video.py`).
-Statistics used in the opening:
-- World Health Organization, Nov 2025: about 840 million women, nearly 1 in 3, have faced partner or sexual violence in their lifetime ([source](https://www.who.int/news/item/19-11-2025-lifetime-toll--840-million-women-faced-partner-or-sexual-violence)).
-- WPS Index 2025 (Gallup): in 52 of the 199 countries with data, fewer than half of women feel safe walking alone at night (computed from `src/data/global-countries.json`).
+
+Technologies: Vite, Leaflet, Node 22.13+ (built-in SQLite), service worker. Runtime dependencies are unchanged (`leaflet`, `lucide`); `playwright-core` is a dev dependency for browser tests.
+
+## Install and run
+
+```bash
+npm install
+npm run build
+npm start            # server + app on http://localhost:8787
+```
+
+For development, run `npm run dev:server` and `npm run dev` in two terminals. Vite on http://localhost:5173 proxies `/api` to the server.
+
+The frontend also works with no server at all (for example on Vercel as a static site). Then accounts, community reports, feedback, sync and admin are unavailable, and everything saved on the device still works. `vercel.json` sets the security headers for that mode.
+
+## Environment variables
+
+See `.env.example`. Required in production: `NODE_ENV=production` and `DATA_ENCRYPTION_KEY` (generate with `npm run keygen`). Optional: `ADMIN_EMAILS`, `PORT`, `DATA_DIR`, `TRUST_PROXY`, and `LLM_API_KEY` / `LLM_API_URL` / `LLM_MODEL` for any OpenAI-compatible chat API. Secrets stay on the server and are never sent to the browser.
+
+## Database
+
+SQLite, created automatically at `DATA_DIR/safemap.db` (tables: users, sessions, reports, report_confirmations, report_images, feedback, emergency_info, user_data, audit_log). Back up the file and the encryption key together. Grant roles with `npm run grant -- user@example.com admin`.
+
+## API
+
+All writes need the `X-SafeMap-Client: 1` header and a JSON body. Auth uses an HttpOnly session cookie.
+
+| Method and path | Access | Purpose |
+|---|---|---|
+| GET `/api/config` | public | server capabilities |
+| POST `/api/auth/register`, `/login`, `/logout`; GET `/api/auth/me` | public | accounts |
+| POST `/api/me/password`; GET `/api/me/export`; DELETE `/api/me` | user | password, data export, account deletion |
+| GET `/api/reports?bbox=&category=` | public | reports (never reporter identity; rejected hidden) |
+| POST `/api/reports` | public, rate limited | submit (merges duplicates within 60 m and 21 days) |
+| GET `/api/reports/mine`, `/api/reports/:id/status`; POST `/api/reports/:id/confirm` | user / public | tracking and confirmations |
+| GET `/api/images/:id` | public | report photo (JPEG, metadata stripped) |
+| GET, POST `/api/sync` | user | versioned sync with conflict detection |
+| GET `/api/emergency` | public | admin-managed emergency records |
+| POST `/api/feedback` | public, rate limited | feedback, suggestions, corrections |
+| POST `/api/assistant` | public, rate limited | optional generative answer (503 if not configured) |
+| `/api/admin/*` | moderator / admin | reports, feedback, stats, emergency CRUD, roles, audit |
+
+## Offline mode
+
+After the first load a service worker caches the app. Offline you can open emergency numbers, contacts, the emergency profile, guides, trips and checklists, notes, search, the built-in assistant and previously saved routes. Reports you write offline are queued (up to 5) and sent when you reconnect. Maps and tiles, route comparison, nearby search, live reports, accounts and the AI answer need internet, and the app says so.
+
+Sync is optional: sign in and turn it on in Settings. Each record has a version. If the server has a newer version, it is kept and your edit is saved as an item marked "(conflicted copy)" so nothing is lost.
+
+## Privacy and security
+
+- Data stays on the device unless you sign in and turn sync on, submit a report or send feedback. Local data is not encrypted on the device.
+- Location is read only when you press a button; manual entry is always available.
+- Two-factor sign-in (authenticator app, TOTP) is available in Settings; the secret is stored encrypted.
+- Passwords: scrypt with per-user salts. Sessions: random tokens stored hashed, HttpOnly SameSite=Lax cookies.
+- Synced data: AES-256-GCM at rest. The server can decrypt it (not end-to-end encrypted).
+- CSRF custom header, JSON-only bodies, body size limits, rate limits, parameterised SQL, escaped HTML templating, Content-Security-Policy, path-traversal protection.
+- Reports: coordinates rounded to about 11 m, phone numbers and emails removed from text, photos re-encoded in the browser and EXIF stripped again on the server, JPEG-only with signature checks.
+- Moderators never see reporter identity. Users can export their data and delete their account.
+
+## Tests
+
+```bash
+npm test             # 26 server and unit tests
+npm run test:e2e     # 19 browser tests (needs Microsoft Edge or Chrome), including an axe accessibility scan
+```
+
+## Known limitations
+
+- Emergency numbers are not officially verified until an administrator records a source and date. Check locally.
+- Route lighting depends on OpenStreetMap tags; many streets have none, and the app reports that as "no data".
+- India figures are compiled, not re-verified against NCRB tables.
+- New screens are English only. Guides are general advice, not tailored to local law.
+- Offline map tiles are not cached. The public routing, search and Overpass services have usage limits.
+- The generative assistant was tested against a mock server, not a live provider.
+- No email verification or password reset, and no push notifications. Two-factor recovery codes are not implemented, so keep your authenticator key safe.
+- Rate limiting is in memory, so it resets on restart and is per process.
+- Anonymous report submission can be abused; moderation is the control.
+
+## Possible next steps
+
+Email verification and password reset (needs an email provider), optional on-device encryption, per-language translation of the new screens, offline map regions, scheduled check-in reminders, verified emergency records for more countries, and an automated accessibility audit.
+
+## Data sources
+
+OpenStreetMap contributors (Overpass, Photon, routing.openstreetmap.de), Esri map tiles, data.police.uk, City of Chicago and DataSF open data, Georgetown Institute WPS Index 2025 (Gallup), Wikipedia list of emergency telephone numbers (CC BY-SA 4.0), Natural Earth boundaries, NCRB "Crime in India" (compiled).
