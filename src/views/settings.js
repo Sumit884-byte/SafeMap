@@ -6,7 +6,7 @@ import { pageHeader, field, showFieldError, withBusy } from '../core/ui.js';
 import { confirmDialog, openDialog } from '../core/dialog.js';
 import { toast } from '../core/toast.js';
 import { store } from '../core/store.js';
-import { state, login, register, logout, post, del, get, onApiChange } from '../core/api.js';
+import { state, login, register, logout, post, del, get, onApiChange, setUser } from '../core/api.js';
 import { isSyncEnabled, setSyncEnabled, syncNow, getSyncStatus, canSync, onSyncChange, clearConflictCount } from '../core/sync.js';
 import { downloadFile, fmtDateTime, timeAgo } from '../core/util.js';
 import { LOCATION_PRIVACY } from '../core/location.js';
@@ -21,6 +21,7 @@ function accountCard() {
     <form id="authForm" novalidate style="margin-top:12px">
       ${field({ id: 'aEmail', label: 'Email', control: html`<input type="email" id="aEmail" autocomplete="email" maxlength="254">` })}
       ${field({ id: 'aPass', label: 'Password', hint: 'At least 10 characters. Stored only as a salted scrypt hash.', control: html`<input type="password" id="aPass" autocomplete="current-password" maxlength="200">` })}
+      <div id="aCodeWrap" hidden>${field({ id: 'aCode', label: 'Authenticator code', hint: 'The 6-digit code from your authenticator app.', control: html`<input type="text" id="aCode" inputmode="numeric" autocomplete="one-time-code" maxlength="7">` })}</div>
       <p class="form-status" id="aStatus" role="status"></p>
       <div class="form-actions"><button type="submit" class="btn btn-primary" id="aSubmit">Sign in</button></div>
     </form></section>`;
@@ -30,6 +31,7 @@ function accountCard() {
     <label class="check"><input type="checkbox" id="syncOn" ${isSyncEnabled() ? html`checked` : ''}><span><strong>Sync my data to my account.</strong> Contacts, emergency profile, trips, notes, saved routes. Encrypted on the server (AES-256-GCM). Turn off to keep everything on this device only.</span></label>
     <p class="small muted" id="syncInfo">${isSyncEnabled() ? (sync.lastSyncAt ? `Last synced ${timeAgo(sync.lastSyncAt)}.` : 'Not synced yet.') : 'Sync is off.'} ${store.dirtyCount() && isSyncEnabled() ? `${store.dirtyCount()} change(s) waiting.` : ''} ${sync.lastError ? `Last error: ${sync.lastError}` : ''}</p>
     ${sync.conflicts ? html`<div class="callout warn">${sync.conflicts} item(s) were edited in two places. The newer server version was kept and your local edit was saved as an item marked "(conflicted copy)". Review and delete whichever you do not need. <button type="button" class="btn btn-outline btn-sm" id="btnClearConf">Dismiss</button></div>` : ''}
+    <p class="small" style="margin-top:10px"><strong>Two-factor sign-in:</strong> ${state.user.totpEnabled ? 'on' : 'off'}. ${state.user.totpEnabled ? '' : 'Recommended, especially for moderators and admins.'} <button type="button" class="btn btn-outline btn-sm" id="btn2fa">${state.user.totpEnabled ? 'Turn off' : 'Set up'}</button></p>
     <div class="row"><button type="button" class="btn btn-outline btn-sm" id="btnSyncNow">Sync now</button><button type="button" class="btn btn-outline btn-sm" id="btnPass">Change password</button><button type="button" class="btn btn-outline btn-sm" id="btnLogout">Sign out</button></div></section>`;
 }
 
@@ -64,7 +66,7 @@ export function mount(root) {
         <li>Lookups: place search, nearby help and routes send coordinates or place names to OpenStreetMap-based services (Photon, Overpass, routing.openstreetmap.de). Fonts load from Google Fonts. Map tiles load from Esri.</li>
         <li>Account: passwords are hashed with scrypt. Synced data is encrypted at rest. Sessions use HttpOnly cookies.</li>
         <li>You can export or delete your data at any time using the buttons above.</li></ul>
-        <p class="small muted">Not available yet: end-to-end encryption (the server can decrypt synced data), local encryption on the device, and two-factor sign-in.</p></section>`);
+        <p class="small muted">Not available yet: end-to-end encryption (the server can decrypt synced data), local encryption on the device, and email-based password reset.</p></section>`);
     wire();
   };
 
@@ -84,8 +86,11 @@ export function mount(root) {
       if (!validEmail(email) || pass.length < 10) return;
       const st = root.querySelector('#aStatus');
       await withBusy(root.querySelector('#aSubmit'), async () => {
-        try { await (mode === 'login' ? login(email, pass) : register(email, pass)); toast(mode === 'login' ? 'Signed in' : 'Account created'); }
-        catch (err) { st.className = 'form-status error'; st.textContent = err.message; }
+        try { await (mode === 'login' ? login(email, pass, root.querySelector('#aCode')?.value.trim()) : register(email, pass)); toast(mode === 'login' ? 'Signed in' : 'Account created'); }
+        catch (err) {
+          st.className = 'form-status error'; st.textContent = err.message;
+          if (err.data?.needsCode) { root.querySelector('#aCodeWrap').hidden = false; root.querySelector('#aCode').focus(); }
+        }
       });
     });
     root.querySelector('#btnLogout')?.addEventListener('click', async () => { await logout(); toast('Signed out. Your data stays on this device.'); });
@@ -102,6 +107,7 @@ export function mount(root) {
     });
     root.querySelector('#btnClearConf')?.addEventListener('click', () => { clearConflictCount(); draw(); });
     root.querySelector('#btnPass')?.addEventListener('click', passwordDialog);
+    root.querySelector('#btn2fa')?.addEventListener('click', () => (state.user.totpEnabled ? totpOffDialog() : totpSetupDialog()));
     root.querySelector('#btnInstall')?.addEventListener('click', async () => { const p = window.__installPrompt; window.__installPrompt = null; await p.prompt(); draw(); });
     root.querySelector('#btnExport')?.addEventListener('click', () => { downloadFile(`safemap-export-${new Date().toISOString().slice(0, 10)}.json`, JSON.stringify(store.exportAll(), null, 2)); toast('Exported. Keep this file private: it contains your contacts and notes.'); });
     root.querySelector('#importFile')?.addEventListener('change', async (e) => {
@@ -117,6 +123,32 @@ export function mount(root) {
     root.querySelector('#btnDelAcct')?.addEventListener('click', deleteAccountDialog);
   }
 
+  async function totpSetupDialog() {
+    let info;
+    try { info = await post('/api/me/totp/setup'); } catch (err) { toast(err.message, { tone: 'error' }); return; }
+    openDialog({ title: 'Set up two-factor sign-in', body: html`<form id="tfForm" novalidate>
+      <p class="dlg-text">In an authenticator app (such as Aegis, Google Authenticator or 1Password), add an account using this key, then enter the 6-digit code it shows.</p>
+      <p class="callout" style="word-break:break-all"><strong>Key:</strong> <code>${info.secret}</code><br><a href="${info.otpauth}">Open in authenticator app</a></p>
+      ${field({ id: 'tfCode', label: '6-digit code', control: html`<input type="text" id="tfCode" inputmode="numeric" autocomplete="one-time-code" maxlength="7" autofocus>` })}
+      <p class="form-status" id="tfSt" role="status"></p><div class="form-actions"><button class="btn btn-primary" type="submit">Turn on</button></div></form>`,
+      onMount: (el, dlg) => el.querySelector('#tfForm').addEventListener('submit', async (e) => {
+        e.preventDefault();
+        try { await post('/api/me/totp/enable', { code: el.querySelector('#tfCode').value }); const me = await get('/api/auth/me'); setUser(me.user); dlg.close(); toast('Two-factor sign-in is on'); }
+        catch (err) { const s = el.querySelector('#tfSt'); s.className = 'form-status error'; s.textContent = err.message; }
+      }) });
+  }
+
+  function totpOffDialog() {
+    openDialog({ title: 'Turn off two-factor sign-in', body: html`<form id="toForm" novalidate>
+      ${field({ id: 'toPw', label: 'Password', control: html`<input type="password" id="toPw" autocomplete="current-password" autofocus>` })}
+      ${field({ id: 'toCode', label: '6-digit code', control: html`<input type="text" id="toCode" inputmode="numeric" autocomplete="one-time-code" maxlength="7">` })}
+      <p class="form-status" id="toSt" role="status"></p><div class="form-actions"><button class="btn btn-emergency" type="submit">Turn off</button></div></form>`,
+      onMount: (el, dlg) => el.querySelector('#toForm').addEventListener('submit', async (e) => {
+        e.preventDefault();
+        try { await post('/api/me/totp/disable', { password: el.querySelector('#toPw').value, code: el.querySelector('#toCode').value }); const me = await get('/api/auth/me'); setUser(me.user); dlg.close(); toast('Two-factor sign-in is off'); }
+        catch (err) { const s = el.querySelector('#toSt'); s.className = 'form-status error'; s.textContent = err.message; }
+      }) });
+  }
   function passwordDialog() {
     openDialog({ title: 'Change password', body: html`<form id="pwForm" novalidate>${field({ id: 'pwCur', label: 'Current password', control: html`<input type="password" id="pwCur" autocomplete="current-password" autofocus>` })}
       ${field({ id: 'pwNew', label: 'New password', hint: 'At least 10 characters. Other devices are signed out.', control: html`<input type="password" id="pwNew" autocomplete="new-password">` })}<p class="form-status" id="pwSt" role="status"></p>

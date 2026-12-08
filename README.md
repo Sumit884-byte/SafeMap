@@ -14,6 +14,8 @@ People in unfamiliar places need three things quickly: the right emergency numbe
 |---|---|---|
 | Dashboard | Emergency number, readiness progress, trips, recent reports (with age), guide shortcuts, and a table of where each data set comes from | Yes (reports show a saved copy) |
 | Emergency Center | Numbers by country with source and verification status, a message you prepare and send yourself, trusted contacts (add, edit, delete, primary), optional emergency profile, readiness checklist, nearby hospitals and police | Yes, except nearby search |
+| Check-in timer | Set a time; if you do not confirm you are safe, SafeMap prompts you and fills in your prepared message. It cannot alert anyone itself and only runs while the app is open or the browser keeps the page alive | Yes |
+| Fake call | Simulated incoming call with a ringtone, to leave an uncomfortable situation. No real call is made | Yes |
 | Quick SOS | One-tap call links, loud alarm, prepared text with your location, and a plain statement of what the app can and cannot do | Yes (location needs a GPS fix) |
 | Safety guides | 13 guides (lost, followed, threats, disruptions, lost documents, lost phone, medical, disasters, unsafe accommodation, transport, night travel, scams, digital security), each with priorities, steps, things to avoid, when to call, reminders | Yes |
 | Plan: trips | Destination, dates, accommodation, transport, itinerary, a checklist that adapts to the trip (documents, arrival, return), progress | Yes |
@@ -117,6 +119,7 @@ Sync is optional: sign in and turn it on in Settings. Each record has a version.
 
 - Data stays on the device unless you sign in and turn sync on, submit a report or send feedback. Local data is not encrypted on the device.
 - Location is read only when you press a button; manual entry is always available.
+- Two-factor sign-in (authenticator app, TOTP) is available in Settings; the secret is stored encrypted.
 - Passwords: scrypt with per-user salts. Sessions: random tokens stored hashed, HttpOnly SameSite=Lax cookies.
 - Synced data: AES-256-GCM at rest. The server can decrypt it (not end-to-end encrypted).
 - CSRF custom header, JSON-only bodies, body size limits, rate limits, parameterised SQL, escaped HTML templating, Content-Security-Policy, path-traversal protection.
@@ -126,8 +129,8 @@ Sync is optional: sign in and turn it on in Settings. Each record has a version.
 ## Tests
 
 ```bash
-npm test             # 24 server and unit tests
-npm run test:e2e     # 15 browser tests (needs Microsoft Edge or Chrome)
+npm test             # 26 server and unit tests
+npm run test:e2e     # 19 browser tests (needs Microsoft Edge or Chrome), including an axe accessibility scan
 ```
 
 ## Known limitations
@@ -138,13 +141,13 @@ npm run test:e2e     # 15 browser tests (needs Microsoft Edge or Chrome)
 - New screens are English only. Guides are general advice, not tailored to local law.
 - Offline map tiles are not cached. The public routing, search and Overpass services have usage limits.
 - The generative assistant was tested against a mock server, not a live provider.
-- No two-factor sign-in, email verification or password reset, and no push notifications.
+- No email verification or password reset, and no push notifications. Two-factor recovery codes are not implemented, so keep your authenticator key safe.
 - Rate limiting is in memory, so it resets on restart and is per process.
 - Anonymous report submission can be abused; moderation is the control.
 
 ## Possible next steps
 
-Email verification and password reset, TOTP, optional on-device encryption, per-language translation of the new screens, offline map regions, scheduled check-in reminders, verified emergency records for more countries, and an automated accessibility audit.
+Email verification and password reset (needs an email provider), optional on-device encryption, per-language translation of the new screens, offline map regions, scheduled check-in reminders, verified emergency records for more countries, and an automated accessibility audit.
 
 ## Data sources
 

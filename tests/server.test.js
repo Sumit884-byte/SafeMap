@@ -7,6 +7,7 @@ import http from 'node:http';
 import crypto from 'node:crypto';
 import { loadConfig } from '../server/config.js';
 import { createServer } from '../server/app.js';
+import { totpCode, verifyTotp } from '../server/util.js';
 
 let srv, base, tmp, mockLlm, mockLlmBody;
 const KEY = crypto.randomBytes(32).toString('base64');
@@ -394,4 +395,41 @@ test('assistant: proxies to the configured model with reference material, valida
   assert.match(mockLlmBody.messages[0].content, /Go to a busy lit place/);
   assert.equal(mockLlmBody.messages.at(-1).content, 'I am being followed');
   assert.ok(!JSON.stringify(r.data).includes('test-key'));
+});
+
+test('totp: matches the RFC 6238 test vector and tolerates one step of drift only', () => {
+  const secret = 'GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ'; // ASCII "12345678901234567890"
+  assert.equal(totpCode(secret, 59_000), '287082');
+  assert.equal(totpCode(secret, 1111111109_000), '081804');
+  assert.ok(verifyTotp(secret, '287082', 59_000));
+  assert.ok(verifyTotp(secret, '287082', 59_000 + 30_000));
+  assert.ok(!verifyTotp(secret, '287082', 59_000 + 90_000));
+  assert.ok(!verifyTotp(secret, 'abcdef', 59_000));
+});
+
+test('two-factor sign-in: setup, enable with a valid code, login needs the code, disable', async () => {
+  const { c, email } = await newUser();
+  const setup = await c.post('/api/me/totp/setup');
+  assert.equal(setup.status, 200);
+  assert.match(setup.data.otpauth, /^otpauth:\/\/totp\//);
+  // Secret is encrypted in the database
+  const stored = srv.db.prepare('SELECT totp_secret, totp_enabled FROM users WHERE email = ?').get(email);
+  assert.ok(!stored.totp_secret.includes(setup.data.secret));
+  assert.equal(stored.totp_enabled, 0);
+  assert.equal((await c.post('/api/me/totp/enable', { code: '000000' })).status, 400);
+  assert.equal((await c.post('/api/me/totp/enable', { code: totpCode(setup.data.secret) })).status, 200);
+  assert.equal((await c.get('/api/auth/me')).data.user.totpEnabled, true);
+
+  const d = client();
+  const noCode = await d.post('/api/auth/login', { email, password: PASSWORD });
+  assert.equal(noCode.status, 401);
+  assert.equal(noCode.data.needsCode, true);
+  assert.equal((await d.get('/api/auth/me')).data.user, null);
+  assert.equal((await d.post('/api/auth/login', { email, password: PASSWORD, code: '123456' })).status, 401);
+  assert.equal((await d.post('/api/auth/login', { email, password: 'wrong-password-1', code: totpCode(setup.data.secret) })).status, 401);
+  assert.equal((await d.post('/api/auth/login', { email, password: PASSWORD, code: totpCode(setup.data.secret) })).status, 200);
+
+  assert.equal((await c.post('/api/me/totp/disable', { password: PASSWORD, code: '000000' })).status, 401);
+  assert.equal((await c.post('/api/me/totp/disable', { password: PASSWORD, code: totpCode(setup.data.secret) })).status, 200);
+  assert.equal((await client().post('/api/auth/login', { email, password: PASSWORD })).status, 200);
 });

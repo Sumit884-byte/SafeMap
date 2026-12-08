@@ -20,6 +20,8 @@ import {
 } from '../core/safety.js';
 import { mountLocationPicker, LOCATION_PRIVACY } from '../core/location.js';
 import { fetchNearbyHelp, directionsUrl } from '../services.js';
+import { getCheckin, startCheckin, confirmSafe, isOverdue, onCheckinChange } from '../core/checkin.js';
+import { startFakeCall } from '../core/fakecall.js';
 
 const CHECK_KEY = 'emergencyChecklist';
 
@@ -42,7 +44,7 @@ function numbersCard() {
       <a href="${helplineDirectoryUrl(code)}" target="_blank" rel="noopener noreferrer">Find a helpline directory</a>.</div>` : html`
       <div class="grid cols-auto">
         ${info.entries.map(e => html`<div>
-          <a class="number-tile ${e === primary ? 'primary' : ''}" href="${telLink(e.number)}" aria-label="Call ${e.number}, ${kindLabel(e.kind)}">
+          <a class="number-tile ${e === primary ? 'primary' : ''}" href="${telLink(e.number)}">
             <span class="num">${e.number}</span>
             <span class="what">${kindLabel(e.kind)}${e.label ? ` · ${e.label}` : ''}</span>
           </a>
@@ -61,7 +63,8 @@ function messageCard() {
   const contacts = getContacts();
   const info = emergencyFor(getCountryCode());
   const numbers = info.entries.slice(0, 2).map(e => e.number).join(' / ');
-  if (!S.edited) S.text = buildEmergencyMessage({ location: S.location, numbers });
+  const extra = isOverdue() ? `I set a check-in for ${new Date(getCheckin().dueAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })} and have not confirmed I am safe.` : '';
+  if (!S.edited) S.text = buildEmergencyMessage({ location: S.location, numbers, extra });
   const withPhone = contacts.slice(0, 5);
   return html`<section class="card" aria-labelledby="h-msg">
     <h2 id="h-msg">Prepare an emergency message</h2>
@@ -209,6 +212,32 @@ function nearbyList(r) {
     <a class="btn btn-outline btn-sm" target="_blank" rel="noopener noreferrer" href="${directionsUrl(p.lat, p.lng)}">Directions</a></div></div></li>`)}</ul>`;
 }
 
+function checkinCard() {
+  const c = getCheckin();
+  const due = c ? new Date(c.dueAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '';
+  return html`<section class="card" aria-labelledby="h-checkin">
+    <h2 id="h-checkin">Check-in timer</h2>
+    ${c ? html`<p><strong>${isOverdue() ? 'Overdue' : 'Active'}:</strong> SafeMap will ask you to check in at <strong>${due}</strong>${c.note ? ` (${c.note})` : ''}.</p>
+      <div class="row"><button type="button" class="btn btn-primary btn-sm" id="btnSafe">I am safe, clear it</button></div>`
+      : html`<p>Heading somewhere alone? Set a time. If you do not confirm you are safe, SafeMap prompts you and opens your prepared message for you to send.</p>
+      <div class="row" style="align-items:flex-end">
+        <div class="field" style="margin:0"><label for="ciMin">Remind me in</label><select id="ciMin"><option value="15">15 minutes</option><option value="30" selected>30 minutes</option><option value="60">1 hour</option><option value="120">2 hours</option><option value="240">4 hours</option></select></div>
+        <div class="field" style="margin:0; flex:1; min-width:160px"><label for="ciNote">Note (optional)</label><input type="text" id="ciNote" maxlength="100" placeholder="Walking home from the station"></div>
+        <button type="button" class="btn btn-primary btn-sm" id="btnCheckin">Start timer</button></div>`}
+    <p class="small muted" style="margin-top:10px">Limits: the prompt appears on this device only while SafeMap is open or your browser keeps the page running. SafeMap cannot contact anyone for you. Browser notifications are used only if you allow them when you start a timer.</p>
+  </section>`;
+}
+
+function toolsCard() {
+  return html`<section class="card" aria-labelledby="h-fake">
+    <h2 id="h-fake">Fake incoming call</h2>
+    <p>A believable reason to leave a situation. It rings through your speaker and shows a call screen. No real call is made.</p>
+    <div class="row" style="align-items:flex-end">
+      <div class="field" style="margin:0"><label for="fcName">Caller name</label><input type="text" id="fcName" maxlength="40" value="Mum"></div>
+      <div class="field" style="margin:0"><label for="fcDelay">Ring</label><select id="fcDelay"><option value="0">Now</option><option value="10">In 10 seconds</option><option value="30">In 30 seconds</option><option value="60">In 1 minute</option></select></div>
+      <button type="button" class="btn btn-outline btn-sm" id="btnFake">Start fake call</button></div>
+  </section>`;
+}
 export function mount(root) {
   let nearPicker = null;
   let nearLoc = null;
@@ -217,7 +246,7 @@ export function mount(root) {
     render(root, html`
       ${pageHeader({ title: 'Emergency center', subtitle: 'Numbers, contacts and a ready message for when something goes wrong.', offline: 'partial', })}
       <div class="callout info"><strong>What SafeMap can and cannot do.</strong> It shows the right numbers, opens your phone's dialler or messaging app, and prepares text for you. It cannot call or alert anyone by itself, and it cannot know if you are in danger. In an emergency, call your local emergency number first.</div>
-      ${numbersCard()}${messageCard()}${contactsCard()}${profileCard()}${checklistCard()}${nearbyCard()}`);
+      ${numbersCard()}${messageCard()}${checkinCard()}${toolsCard()}${contactsCard()}${profileCard()}${checklistCard()}${nearbyCard()}`);
     root.scrollTop = keepScroll;
     wire();
   };
@@ -239,7 +268,15 @@ export function mount(root) {
         catch (err) { status.textContent = `${err.message}. You can still send the message and say where you are.`; }
       });
     });
-    root.querySelector('#btnAddContact').addEventListener('click', () => contactDialog(null, draw));
+    root.querySelector('#btnCheckin')?.addEventListener('click', async () => {
+      try {
+        startCheckin(root.querySelector('#ciMin').value, root.querySelector('#ciNote').value);
+        if ('Notification' in window && Notification.permission === 'default') await Notification.requestPermission();
+        toast('Timer started'); draw();
+      } catch (err) { toast(err.message, { tone: 'error' }); }
+    });
+    root.querySelector('#btnSafe')?.addEventListener('click', () => { confirmSafe(); S.edited = false; draw(); toast('Check-in cleared'); });
+    root.querySelector('#btnFake')?.addEventListener('click', () => startFakeCall({ name: root.querySelector('#fcName').value, delaySeconds: Number(root.querySelector('#fcDelay').value) }));    root.querySelector('#btnAddContact').addEventListener('click', () => contactDialog(null, draw));
     root.querySelectorAll('[data-edit]').forEach(b => b.addEventListener('click', () => contactDialog(getContacts().find(c => c.id === b.dataset.edit), draw)));
     root.querySelectorAll('[data-del]').forEach(b => b.addEventListener('click', async () => {
       const c = getContacts().find(x => x.id === b.dataset.del);
@@ -268,7 +305,8 @@ export function mount(root) {
     });
   }
 
+  const offCheckin = onCheckinChange(() => { S.edited = false; draw(); });
   const unsub = store.subscribe((c) => { if (c === 'contacts' || c === 'profile') { S.edited = S.edited && c !== 'profile'; } });
   draw();
-  return () => unsub();
+  return () => { unsub(); offCheckin(); };
 }

@@ -136,6 +136,8 @@ body.picking .map-viewport { z-index: 1500; }
 .progress > span { display: block; height: 100%; background: var(--status-safe); border-radius: inherit; transition: width 0.3s ease; }
 
 /* ---------- Buttons (extends .btn from style.css) ---------- */
+.btn-primary { background: #e11d48; } /* white text on the old rose-500 was 3.6:1; this is 4.7:1 */
+.btn-primary:hover { background: #be123c; }
 .btn { min-height: 38px; font-family: inherit; text-decoration: none; }
 .btn-sm { min-height: 32px; padding: 5px 10px; font-size: 12.5px; }
 .btn-danger-outline { background: transparent; color: #fca5a5; border: 1px solid #7f1d1d; }
@@ -308,3 +310,10 @@ table.simple td { padding: 9px 10px; border-bottom: 1px solid var(--line); verti
   .card { border-color: #999; background: #fff; }
   .card p, .item-meta, .steps li, .bullets li { color: #000; }
 }
+
+/* ---------- Fake call ---------- */
+.fakecall { position: fixed; inset: 0; z-index: 6000; background: linear-gradient(#1f2937, #0b1220); color: #fff; display: flex; flex-direction: column; justify-content: space-between; align-items: center; padding: 14vh 24px 8vh; text-align: center; }
+.fc-label { color: #9ca3af; font-size: 15px; } .fc-name { font-family: var(--font-display); font-size: 38px; font-weight: 600; margin: 8px 0; } .fc-status { color: #d1d5db; font-size: 18px; }
+.fc-actions { display: flex; gap: 56px; } .fc-btn { width: 78px; height: 78px; border-radius: 50%; border: none; color: #fff; font-weight: 600; font-size: 14px; cursor: pointer; }
+.fc-btn.accept { background: #16a34a; } .fc-btn.decline { background: #dc2626; }
+.fc-note { color: #9ca3af; font-size: 12px; max-width: 34ch; }

@@ -11,6 +11,9 @@ import crypto from 'node:crypto';
 import { chromium } from 'playwright-core';
 import { loadConfig } from '../../server/config.js';
 import { createServer } from '../../server/app.js';
+import { totpCode } from '../../server/util.js';
+import { createRequire } from 'node:module';
+const axeSource = fs.readFileSync(createRequire(import.meta.url).resolve('axe-core/axe.min.js'), 'utf8');
 
 let srv, base, browser, tmp;
 const errors = [];
@@ -313,5 +316,77 @@ test('keyboard and accessibility basics', async () => {
   assert.deepEqual(unnamed, []);
   await page.keyboard.press('Escape');
   assert.equal(await page.locator('[role=dialog]').count(), 0);
+  await context.close();
+});
+
+test('check-in timer: starts, prompts when overdue, clearing it works', async () => {
+  const { page, context } = await newPage();
+  await go(page, 'emergency');
+  await page.click('#btnCheckin');
+  await page.waitForSelector('text=Active');
+  // Make it overdue the way time passing would
+  await page.evaluate(() => { const k = 'safemap:v2:kv:checkin'; const v = JSON.parse(localStorage.getItem(k)); v.dueAt = Date.now() - 1000; localStorage.setItem(k, JSON.stringify(v)); });
+  await page.reload();
+  await page.waitForSelector('[role=dialog]:has-text("Check-in time")', { timeout: 10000 });
+  assert.match(await page.textContent('[role=dialog]'), /cannot contact anyone for you/);
+  await page.click('[data-a=help]');
+  await page.waitForSelector('#msgText');
+  assert.match(await page.inputValue('#msgText'), /have not confirmed I am safe/);
+  await page.click('#btnSafe');
+  await page.waitForSelector('#btnCheckin');
+  await context.close();
+});
+
+test('fake call: rings, can be accepted and ended, and says it is simulated', async () => {
+  const { page, context } = await newPage();
+  await go(page, 'emergency');
+  await page.fill('#fcName', 'Dr. Okafor');
+  await page.click('#btnFake');
+  await page.waitForSelector('.fakecall');
+  assert.match(await page.textContent('.fakecall'), /Dr\. Okafor/);
+  assert.match(await page.textContent('.fakecall'), /No call is placed/);
+  await page.click('#fcAccept');
+  await page.waitForSelector('#fcEnd');
+  await page.click('#fcEnd');
+  assert.equal(await page.locator('.fakecall').count(), 0);
+  await context.close();
+});
+
+test('two-factor sign-in through the UI', async () => {
+  const a = await newPage();
+  await go(a.page, 'settings');
+  await a.page.click('[data-auth="register"]'); await a.page.fill('#aEmail', 'tfa@example.com'); await a.page.fill('#aPass', 'correct horse battery'); await a.page.click('#aSubmit');
+  await a.page.waitForSelector('#btn2fa');
+  await a.page.click('#btn2fa');
+  await a.page.waitForSelector('#tfCode');
+  const secret = (await a.page.textContent('[role=dialog] code')).trim();
+  await a.page.fill('#tfCode', totpCode(secret));
+  await a.page.click('#tfForm button[type=submit]');
+  await a.page.waitForSelector('text=Two-factor sign-in: on');
+  await a.context.close();
+
+  const b = await newPage();
+  await go(b.page, 'settings');
+  await b.page.fill('#aEmail', 'tfa@example.com'); await b.page.fill('#aPass', 'correct horse battery'); await b.page.click('#aSubmit');
+  await b.page.waitForSelector('#aCode', { state: 'visible' });
+  await b.page.fill('#aCode', '000000'); await b.page.click('#aSubmit');
+  await b.page.waitForSelector('text=not correct or has expired');
+  await b.page.fill('#aCode', totpCode(secret)); await b.page.click('#aSubmit');
+  await b.page.waitForSelector('text=Signed in as');
+  await b.context.close();
+});
+
+test('automated accessibility scan (axe) finds no serious or critical issues on key views', async () => {
+  const { page, context } = await newPage();
+  const problems = [];
+  for (const v of ['home', 'emergency', 'guides', 'guides/lost', 'notes', 'plan', 'plan/routes', 'reports', 'assistant', 'search', 'settings', 'feedback']) {
+    await go(page, v);
+    await page.waitForSelector('#viewRoot .page-title');
+    await page.waitForTimeout(300);
+    await page.evaluate(axeSource);
+    const res = await page.evaluate(() => window.axe.run(document.getElementById('viewRoot'), { resultTypes: ['violations'] }));
+    for (const x of res.violations.filter(x => ['serious', 'critical'].includes(x.impact))) problems.push(`${v}: ${x.id} (${x.impact}) ${x.nodes.slice(0, 2).map(n => n.target.join(' ')).join(' | ')}`);
+  }
+  assert.deepEqual(problems, []);
   await context.close();
 });

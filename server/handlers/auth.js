@@ -4,7 +4,7 @@
  */
 import crypto from 'node:crypto';
 import { promisify } from 'node:util';
-import { HttpError, bad, str, newId, sha256, cookie, EMAIL_RE, decrypt, reply } from '../util.js';
+import { HttpError, bad, str, newId, sha256, cookie, EMAIL_RE, decrypt, encrypt, reply, base32Encode, verifyTotp } from '../util.js';
 import { audit } from '../db.js';
 
 const scrypt = promisify(crypto.scrypt);
@@ -29,10 +29,10 @@ const DUMMY = await hashPassword('safemap-dummy-password');
 
 export function sessionUser(db, token) {
   const row = db.prepare(
-    `SELECT u.id, u.email, u.role FROM sessions s JOIN users u ON u.id = s.user_id
+    `SELECT u.id, u.email, u.role, u.totp_enabled FROM sessions s JOIN users u ON u.id = s.user_id
      WHERE s.token_hash = ? AND s.expires_at > ?`
   ).get(sha256(token), Date.now());
-  return row ? { id: row.id, email: row.email, role: row.role } : null;
+  return row ? { id: row.id, email: row.email, role: row.role, totpEnabled: !!row.totp_enabled } : null;
 }
 
 function startSession(db, userId, secure) {
@@ -58,7 +58,7 @@ function checkPassword(raw, name = 'Password') {
   return raw;
 }
 
-const publicUser = (u) => ({ id: u.id, email: u.email, role: u.role });
+const publicUser = (u) => ({ id: u.id, email: u.email, role: u.role, totpEnabled: !!(u.totp_enabled ?? u.totpEnabled) });
 
 export function registerAuth(router, { db, config, limiter }) {
   router.add('POST', '/api/auth/register', { limit: ['register', 8, 3600_000] }, async ({ body, secureCookie }) => {
@@ -80,6 +80,11 @@ export function registerAuth(router, { db, config, limiter }) {
     const user = db.prepare('SELECT * FROM users WHERE email = ?').get(email);
     const ok = await verifyPassword(password, user ? user.pass_hash : DUMMY);
     if (!user || !ok) throw new HttpError(401, 'Incorrect email or password');
+    if (user.totp_enabled) {
+      const secret = decrypt(config.encKey, user.totp_secret);
+      if (!body.code) throw new HttpError(401, 'Enter the 6-digit code from your authenticator app', { needsCode: true });
+      if (!verifyTotp(secret, body.code)) throw new HttpError(401, 'That code is not correct or has expired', { needsCode: true });
+    }
     return reply(200, { user: publicUser(user) }, { 'Set-Cookie': startSession(db, user.id, secureCookie) });
   });
 
@@ -128,4 +133,30 @@ export function registerAuth(router, { db, config, limiter }) {
     audit(db, 'user', 'account.delete', '');
     return reply(200, { ok: true }, { 'Set-Cookie': cookie('sm_session', '', { maxAgeS: 0, secure: secureCookie }) });
   });
-}
+
+  // ----- Two-factor sign-in (authenticator app) -----
+  router.add('POST', '/api/me/totp/setup', { role: 'user', limit: ['totp', 10, 3600_000] }, ({ user }) => {
+    if (user.totpEnabled) throw new HttpError(409, 'Two-factor sign-in is already on');
+    const secret = base32Encode(crypto.randomBytes(20));
+    // Stored encrypted but not enabled until the user proves their app works
+    db.prepare('UPDATE users SET totp_secret = ?, totp_enabled = 0 WHERE id = ?').run(encrypt(config.encKey, secret), user.id);
+    return { secret, otpauth: `otpauth://totp/SafeMap:${encodeURIComponent(user.email)}?secret=${secret}&issuer=SafeMap` };
+  });
+
+  router.add('POST', '/api/me/totp/enable', { role: 'user', limit: ['totp', 10, 3600_000] }, ({ body, user }) => {
+    const row = db.prepare('SELECT totp_secret FROM users WHERE id = ?').get(user.id);
+    if (!row?.totp_secret) throw bad('Start setup first');
+    if (!verifyTotp(decrypt(config.encKey, row.totp_secret), body.code)) throw new HttpError(400, 'That code is not correct. Check the time on your phone and try again.');
+    db.prepare('UPDATE users SET totp_enabled = 1 WHERE id = ?').run(user.id);
+    audit(db, user.id, 'totp.enable', '');
+    return { ok: true };
+  });
+
+  router.add('POST', '/api/me/totp/disable', { role: 'user', limit: ['totp', 10, 3600_000] }, async ({ body, user }) => {
+    const row = db.prepare('SELECT pass_hash, totp_secret, totp_enabled FROM users WHERE id = ?').get(user.id);
+    if (!(await verifyPassword(String(body.password || ''), row.pass_hash))) throw new HttpError(401, 'Password is incorrect');
+    if (row.totp_enabled && !verifyTotp(decrypt(config.encKey, row.totp_secret), body.code)) throw new HttpError(401, 'That code is not correct');
+    db.prepare('UPDATE users SET totp_enabled = 0, totp_secret = NULL WHERE id = ?').run(user.id);
+    audit(db, user.id, 'totp.disable', '');
+    return { ok: true };
+  });}

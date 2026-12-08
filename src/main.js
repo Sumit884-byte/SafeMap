@@ -2,6 +2,7 @@ import 'leaflet/dist/leaflet.css';
 import { app } from './app.js';
 import { startShell } from './shell.js';
 import { startSosPanel } from './sosPanel.js';
+import { startCheckinWatcher } from './core/checkin.js';
 import { init as initApi, onApiChange } from './core/api.js';
 import { startAutoSync } from './core/sync.js';
 import { refreshServerEmergency } from './content/emergency.js';
@@ -14,6 +15,7 @@ function boot() {
   app.init();
   startShell();
   startSosPanel();
+  startCheckinWatcher();
   initApi().then(() => refreshServerEmergency());
   startAutoSync(onApiChange);
   if ('serviceWorker' in navigator && import.meta.env.PROD) {

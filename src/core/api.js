@@ -8,7 +8,7 @@ export const onApiChange = (fn) => { bus.addEventListener('change', fn); return 
 const emit = () => bus.dispatchEvent(new Event('change'));
 
 export class ApiError extends Error {
-  constructor(message, status) { super(message); this.status = status; }
+  constructor(message, status, data = null) { super(message); this.status = status; this.data = data; }
 }
 
 export async function request(method, url, body, { timeoutMs = 15000 } = {}) {
@@ -30,7 +30,7 @@ export async function request(method, url, body, { timeoutMs = 15000 } = {}) {
   }
   const isJson = (res.headers.get('content-type') || '').includes('json');
   const data = isJson ? await res.json().catch(() => ({})) : null;
-  if (!res.ok) throw new ApiError(data?.error || `Request failed (${res.status})`, res.status);
+  if (!res.ok) throw new ApiError(data?.error || `Request failed (${res.status})`, res.status, data);
   if (!isJson) throw new ApiError('The server did not return data', res.status); // e.g. static host returning index.html
   return data;
 }
@@ -56,8 +56,8 @@ export async function init() {
   emit();
 }
 
-export async function login(email, password) {
-  const r = await post('/api/auth/login', { email, password });
+export async function login(email, password, code) {
+  const r = await post('/api/auth/login', { email, password, ...(code ? { code } : {}) });
   state.user = r.user;
   emit();
   return r.user;
