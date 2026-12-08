@@ -12,6 +12,7 @@ import { registerReports } from './handlers/reports.js';
 import { registerSync } from './handlers/sync.js';
 import { registerAdmin } from './handlers/admin.js';
 import { registerMisc } from './handlers/misc.js';
+import { createMailer } from './mailer.js';
 
 const ROLE_RANK = { user: 1, moderator: 2, admin: 3 };
 
@@ -42,7 +43,7 @@ export function createServer(config) {
   const db = openDb(config.dbPath);
   const limiter = createLimiter();
   const routes = [];
-  const ctx = { db, config, limiter };
+  const ctx = { db, config, limiter, mailer: createMailer(config) };
 
   // route(method, '/api/x/:id', { role, limit: [name, max, windowMs] }, handler)
   const router = {

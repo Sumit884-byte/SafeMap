@@ -20,6 +20,8 @@ export const VIEWS = {
   search: { label: 'Search', icon: 'search', title: 'Search', load: () => import('./views/search.js') },
   settings: { label: 'Settings', icon: 'settings', title: 'Settings, privacy and account', load: () => import('./views/settings.js') },
   feedback: { label: 'Feedback', icon: 'send', title: 'Feedback and guidelines', load: () => import('./views/feedback.js') },
+  reset: { label: 'Reset password', icon: 'lock', title: 'Reset password', load: () => import('./views/emailLinks.js'), hidden: true },
+  verify: { label: 'Verify email', icon: 'check', title: 'Verify email', load: () => import('./views/emailLinks.js'), hidden: true },
   admin: { label: 'Admin', icon: 'admin', title: 'Administration', load: () => import('./views/admin.js'), staff: true }
 };
 
@@ -81,6 +83,8 @@ async function showView() {
   const viewRoot = document.getElementById('viewRoot');
   const mapEl = document.getElementById('viewMap');
 
+  // Dialogs belong to the page they were opened on
+  document.querySelectorAll('.dialog-backdrop .modal-close-btn').forEach(b => b.click());
   if (cleanup) { try { cleanup(); } catch { /* view cleanup must not block navigation */ } cleanup = null; }
   current = id;
   markActive();
@@ -95,7 +99,12 @@ async function showView() {
   }
   setMapVisible(false);
   viewRoot.hidden = false;
-  render(viewRoot, html`<div class="view-loading" role="status">Loading...</div>`);
+  // Each view renders into its own container. If a slow view finishes after the user has moved on,
+  // it draws into a detached element instead of over the current page.
+  const host = document.createElement('div');
+  host.className = 'view-host';
+  viewRoot.replaceChildren(host);
+  render(host, html`<div class="view-loading" role="status">Loading...</div>`);
   try {
     const mod = await VIEWS[id].load();
     if (token !== renderToken) return; // user already navigated elsewhere
@@ -106,10 +115,10 @@ async function showView() {
     viewRoot.scrollTop = 0;
     // Move focus to the page heading unless the view already focused something (such as the search box)
     const active = document.activeElement;
-    if (!active || active === document.body || !viewRoot.contains(active)) (viewRoot.querySelector('.page-title') || viewRoot).focus({ preventScroll: true });
+    if (!active || active === document.body || !viewRoot.contains(active)) (host.querySelector('.page-title') || viewRoot).focus({ preventScroll: true });
   } catch (err) {
     console.error(err);
-    render(viewRoot, html`<div class="card"><h1 class="page-title" tabindex="-1">This page could not load</h1>
+    render(host, html`<div class="card"><h1 class="page-title" tabindex="-1">This page could not load</h1>
       <p>${navigator.onLine ? 'Something went wrong while loading this page.' : 'You are offline and this page was not saved on your device yet. Open it once while online to make it available offline.'}</p>
       <a class="btn btn-outline" href="#/home">Back to Home</a></div>`);
   }

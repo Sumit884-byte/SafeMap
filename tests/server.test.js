@@ -4,6 +4,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import http from 'node:http';
+import net from 'node:net';
+import { sendSmtp } from '../server/mailer.js';
 import crypto from 'node:crypto';
 import { loadConfig } from '../server/config.js';
 import { createServer } from '../server/app.js';
@@ -432,4 +434,87 @@ test('two-factor sign-in: setup, enable with a valid code, login needs the code,
   assert.equal((await c.post('/api/me/totp/disable', { password: PASSWORD, code: '000000' })).status, 401);
   assert.equal((await c.post('/api/me/totp/disable', { password: PASSWORD, code: totpCode(setup.data.secret) })).status, 200);
   assert.equal((await client().post('/api/auth/login', { email, password: PASSWORD })).status, 200);
+});
+const lastMailLink = () => srv.ctx.mailer.sent.at(-1).text.match(/#\/(?:reset|verify)\?token=([\w-]+)/)[1];
+
+test('password reset: generic answer, one-time link, new password works, old sessions end', async () => {
+  const { c, email } = await newUser();
+  const before = srv.ctx.mailer.sent.length;
+  const unknown = await client().post('/api/auth/forgot', { email: 'ghost@example.com' });
+  assert.equal(unknown.status, 200);
+  assert.equal(srv.ctx.mailer.sent.length, before, 'no email for unknown accounts');
+  const known = await client().post('/api/auth/forgot', { email });
+  assert.deepEqual(known.data, unknown.data, 'same answer for known and unknown accounts');
+  assert.equal(srv.ctx.mailer.sent.length, before + 1);
+  assert.equal(srv.ctx.mailer.sent.at(-1).to, email);
+  const token = lastMailLink();
+  const stored = srv.db.prepare('SELECT token_hash FROM email_tokens').all().map(r => r.token_hash);
+  assert.ok(!stored.includes(token), 'token is stored hashed');
+
+  assert.equal((await client().post('/api/auth/reset', { token: 'bogus', password: 'a brand new password' })).status, 400);
+  assert.equal((await client().post('/api/auth/reset', { token, password: 'short' })).status, 400);
+  assert.equal((await client().post('/api/auth/reset', { token, password: 'a brand new password' })).status, 200);
+  assert.equal((await client().post('/api/auth/reset', { token, password: 'another new password' })).status, 400, 'link works once');
+  assert.equal((await c.get('/api/auth/me')).data.user, null, 'old sessions are signed out');
+  assert.equal((await client().post('/api/auth/login', { email, password: PASSWORD })).status, 401);
+  assert.equal((await client().post('/api/auth/login', { email, password: 'a brand new password' })).status, 200);
+});
+
+test('password reset: expired links are refused', async () => {
+  const { email } = await newUser();
+  await client().post('/api/auth/forgot', { email });
+  const token = lastMailLink();
+  srv.db.prepare('UPDATE email_tokens SET expires_at = ?').run(Date.now() - 1000);
+  assert.equal((await client().post('/api/auth/reset', { token, password: 'a brand new password' })).status, 400);
+});
+
+test('email verification: send link, verify once', async () => {
+  const { c } = await newUser();
+  assert.equal((await c.get('/api/auth/me')).data.user.emailVerified, false);
+  assert.equal((await c.post('/api/me/verify/send')).status, 200);
+  const token = lastMailLink();
+  assert.equal((await client().post('/api/auth/verify', { token })).status, 200);
+  assert.equal((await c.get('/api/auth/me')).data.user.emailVerified, true);
+  assert.equal((await client().post('/api/auth/verify', { token })).status, 400);
+  assert.equal((await c.post('/api/me/verify/send')).status, 409);
+});
+
+test('email is reported as unavailable in production without SMTP', () => {
+  const cfg = loadConfig({ NODE_ENV: 'production', DATA_DIR: path.join(tmp, 'prod'), DATA_ENCRYPTION_KEY: KEY }, tmp);
+  const s = createServer(cfg);
+  assert.equal(s.ctx.mailer, null);
+  s.server.close();
+});
+
+test('smtp client: speaks the protocol, escapes headers and leading dots, refuses plaintext credentials', async () => {
+  const received = [];
+  const server = net.createServer((sock) => {
+    let data = ''; let inData = false;
+    sock.write('220 mock ESMTP\r\n');
+    sock.on('data', (d) => {
+      data += d.toString();
+      while (data.includes('\r\n')) {
+        if (inData) {
+          const end = data.indexOf('\r\n.\r\n');
+          if (end < 0) return;
+          received.push(data.slice(0, end)); data = data.slice(end + 5); inData = false; sock.write('250 queued\r\n'); continue;
+        }
+        const i = data.indexOf('\r\n'); const line = data.slice(0, i); data = data.slice(i + 2); received.push(line);
+        if (/^EHLO/.test(line)) sock.write('250-mock\r\n250 AUTH PLAIN\r\n');
+        else if (/^AUTH/.test(line)) sock.write('235 ok\r\n');
+        else if (/^DATA/.test(line)) { inData = true; sock.write('354 go\r\n'); }
+        else if (/^QUIT/.test(line)) sock.end('221 bye\r\n');
+        else sock.write('250 ok\r\n');
+      }
+    });
+  });
+  await new Promise(r => server.listen(0, '127.0.0.1', r));
+  const cfg = { host: '127.0.0.1', port: server.address().port, secure: false, user: '', pass: '', from: 'no-reply@safemap.test' };
+  await sendSmtp(cfg, { to: 'a@example.com\r\nBcc: evil@example.com', subject: 'Hi\r\nBcc: evil@example.com', text: 'line one\n.starts with a dot\nend' });
+  const all = received.join('\n');
+  assert.ok(all.includes('MAIL FROM:<no-reply@safemap.test>'));
+  assert.ok(!/^Bcc:/m.test(all), 'header injection blocked');
+  assert.ok(all.includes('\r\n..starts with a dot') || all.includes('..starts with a dot'), 'dot stuffing');
+  await assert.rejects(sendSmtp({ ...cfg, user: 'u', pass: 'p' }, { to: 'a@example.com', subject: 's', text: 't' }), /unencrypted/);
+  server.close();
 });

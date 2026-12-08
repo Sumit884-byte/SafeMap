@@ -242,12 +242,13 @@ export function mount(root) {
   let nearPicker = null;
   let nearLoc = null;
   const draw = () => {
-    const keepScroll = root.scrollTop;
+    const scroller = document.getElementById('viewRoot');
+    const keepScroll = scroller.scrollTop;
     render(root, html`
       ${pageHeader({ title: 'Emergency center', subtitle: 'Numbers, contacts and a ready message for when something goes wrong.', offline: 'partial', })}
       <div class="callout info"><strong>What SafeMap can and cannot do.</strong> It shows the right numbers, opens your phone's dialler or messaging app, and prepares text for you. It cannot call or alert anyone by itself, and it cannot know if you are in danger. In an emergency, call your local emergency number first.</div>
       ${numbersCard()}${messageCard()}${checkinCard()}${toolsCard()}${contactsCard()}${profileCard()}${checklistCard()}${nearbyCard()}`);
-    root.scrollTop = keepScroll;
+    scroller.scrollTop = keepScroll;
     wire();
   };
 

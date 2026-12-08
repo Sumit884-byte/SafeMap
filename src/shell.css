@@ -96,8 +96,8 @@ body.picking .map-viewport { z-index: 1500; }
   background: var(--bg-base); outline: none; scroll-behavior: smooth;
 }
 .view-root[hidden] { display: none; }
-.view-root > * { max-width: 1120px; margin-left: auto; margin-right: auto; }
-.view-root > * + * { margin-top: var(--space-4); }
+.view-host > * { max-width: 1120px; margin-left: auto; margin-right: auto; }
+.view-host > * + * { margin-top: var(--space-4); }
 .view-loading { color: var(--text-muted); padding: 40px 0; text-align: center; }
 
 .page-header { display: flex; justify-content: space-between; align-items: flex-start; gap: var(--space-4); flex-wrap: wrap; }

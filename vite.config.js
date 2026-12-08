@@ -37,5 +37,18 @@ export default defineConfig({
     // In development the API runs separately: npm run dev:server
     proxy: { '/api': 'http://localhost:8787' }
   },
-  build: { chunkSizeWarningLimit: 650 }
+  build: {
+    chunkSizeWarningLimit: 650,
+    rolldownOptions: {
+      output: {
+        // Keep big, rarely-changing libraries and data in their own cacheable files
+        codeSplitting: {
+          groups: [
+            { name: 'leaflet', test: /node_modules[\\/]leaflet/ },
+            { name: 'country-data', test: /global-countries\.json|src[\\/]data\.js/ }
+          ]
+        }
+      }
+    }
+  }
 });

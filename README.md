@@ -129,8 +129,8 @@ Sync is optional: sign in and turn it on in Settings. Each record has a version.
 ## Tests
 
 ```bash
-npm test             # 26 server and unit tests
-npm run test:e2e     # 19 browser tests (needs Microsoft Edge or Chrome), including an axe accessibility scan
+npm test             # 31 server and unit tests
+npm run test:e2e     # 20 browser tests (needs Microsoft Edge or Chrome), including an axe accessibility scan
 ```
 
 ## Known limitations
@@ -141,13 +141,13 @@ npm run test:e2e     # 19 browser tests (needs Microsoft Edge or Chrome), includ
 - New screens are English only. Guides are general advice, not tailored to local law.
 - Offline map tiles are not cached. The public routing, search and Overpass services have usage limits.
 - The generative assistant was tested against a mock server, not a live provider.
-- No email verification or password reset, and no push notifications. Two-factor recovery codes are not implemented, so keep your authenticator key safe.
+- Password reset and email verification need SMTP settings and PUBLIC_URL; they were tested against a mock SMTP server, not a live mail provider. No push notifications. Two-factor recovery codes are not implemented, so keep your authenticator key safe.
 - Rate limiting is in memory, so it resets on restart and is per process.
 - Anonymous report submission can be abused; moderation is the control.
 
 ## Possible next steps
 
-Email verification and password reset (needs an email provider), optional on-device encryption, per-language translation of the new screens, offline map regions, scheduled check-in reminders, verified emergency records for more countries, and an automated accessibility audit.
+Two-factor recovery codes, optional on-device encryption, per-language translation of the new screens, offline map regions, scheduled check-in reminders, verified emergency records for more countries, and an automated accessibility audit.
 
 ## Data sources
 

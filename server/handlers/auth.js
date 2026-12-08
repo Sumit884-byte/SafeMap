@@ -29,10 +29,10 @@ const DUMMY = await hashPassword('safemap-dummy-password');
 
 export function sessionUser(db, token) {
   const row = db.prepare(
-    `SELECT u.id, u.email, u.role, u.totp_enabled FROM sessions s JOIN users u ON u.id = s.user_id
+    `SELECT u.id, u.email, u.role, u.totp_enabled, u.email_verified FROM sessions s JOIN users u ON u.id = s.user_id
      WHERE s.token_hash = ? AND s.expires_at > ?`
   ).get(sha256(token), Date.now());
-  return row ? { id: row.id, email: row.email, role: row.role, totpEnabled: !!row.totp_enabled } : null;
+  return row ? { id: row.id, email: row.email, role: row.role, totpEnabled: !!row.totp_enabled, emailVerified: !!row.email_verified } : null;
 }
 
 function startSession(db, userId, secure) {
@@ -58,9 +58,9 @@ function checkPassword(raw, name = 'Password') {
   return raw;
 }
 
-const publicUser = (u) => ({ id: u.id, email: u.email, role: u.role, totpEnabled: !!(u.totp_enabled ?? u.totpEnabled) });
+const publicUser = (u) => ({ id: u.id, email: u.email, role: u.role, totpEnabled: !!(u.totp_enabled ?? u.totpEnabled), emailVerified: !!(u.email_verified ?? u.emailVerified) });
 
-export function registerAuth(router, { db, config, limiter }) {
+export function registerAuth(router, { db, config, limiter, mailer }) {
   router.add('POST', '/api/auth/register', { limit: ['register', 8, 3600_000] }, async ({ body, secureCookie }) => {
     const email = checkEmail(body.email);
     const password = checkPassword(body.password);
@@ -158,5 +158,64 @@ export function registerAuth(router, { db, config, limiter }) {
     if (row.totp_enabled && !verifyTotp(decrypt(config.encKey, row.totp_secret), body.code)) throw new HttpError(401, 'That code is not correct');
     db.prepare('UPDATE users SET totp_enabled = 0, totp_secret = NULL WHERE id = ?').run(user.id);
     audit(db, user.id, 'totp.disable', '');
+    return { ok: true };
+  });
+  // ----- Password reset and email verification (need a configured mailer) -----
+  const baseUrl = (req) => {
+    if (config.publicUrl) return config.publicUrl;
+    if (config.isProd) return null; // never build links from the Host header in production
+    return `http://${req.headers.host}`;
+  };
+  const makeToken = (userId, kind, ttlMs) => {
+    db.prepare('DELETE FROM email_tokens WHERE user_id = ? AND kind = ?').run(userId, kind);
+    const token = crypto.randomBytes(32).toString('base64url');
+    db.prepare('INSERT INTO email_tokens (token_hash, user_id, kind, expires_at) VALUES (?,?,?,?)').run(sha256(token), userId, kind, Date.now() + ttlMs);
+    return token;
+  };
+  const useToken = (token, kind) => {
+    const row = db.prepare('SELECT * FROM email_tokens WHERE token_hash = ? AND kind = ?').get(sha256(String(token || '')), kind);
+    if (!row || row.used_at || row.expires_at < Date.now()) throw new HttpError(400, 'This link is invalid or has expired. Request a new one.');
+    db.prepare('UPDATE email_tokens SET used_at = ? WHERE token_hash = ?').run(Date.now(), row.token_hash);
+    return row;
+  };
+  const needMailer = (req) => {
+    if (!mailer || !baseUrl(req)) throw new HttpError(503, 'Email is not set up on this server, so this is unavailable. Ask the administrator.');
+  };
+
+  router.add('POST', '/api/auth/forgot', { limit: ['forgot', 5, 3600_000] }, async ({ body, req }) => {
+    needMailer(req);
+    const email = checkEmail(body.email);
+    if (!limiter.check(`forgot-acct:${email}`, 3, 3600_000)) return { ok: true };
+    const user = db.prepare('SELECT id FROM users WHERE email = ?').get(email);
+    if (user) {
+      const token = makeToken(user.id, 'reset', 3600_000);
+      try {
+        await mailer.send({ to: email, subject: 'Reset your SafeMap password', text: `Someone asked to reset the password for this SafeMap account.\n\nOpen this link within one hour to choose a new password:\n${baseUrl(req)}/#/reset?token=${token}\n\nIf you did not ask for this, ignore this email. Your password has not changed.\n` });
+      } catch (e) { console.error('[mail error]', e.message); }
+    }
+    // Same answer whether or not the account exists
+    return { ok: true };
+  });
+
+  router.add('POST', '/api/auth/reset', { limit: ['reset', 10, 3600_000] }, async ({ body }) => {
+    const password = checkPassword(body.password, 'New password');
+    const row = useToken(body.token, 'reset');
+    db.prepare('UPDATE users SET pass_hash = ?, email_verified = 1 WHERE id = ?').run(await hashPassword(password), row.user_id);
+    db.prepare('DELETE FROM sessions WHERE user_id = ?').run(row.user_id);
+    audit(db, row.user_id, 'password.reset', '');
+    return { ok: true };
+  });
+
+  router.add('POST', '/api/me/verify/send', { role: 'user', limit: ['verify', 5, 3600_000] }, async ({ user, req }) => {
+    needMailer(req);
+    if (user.emailVerified) throw new HttpError(409, 'Your email is already verified');
+    const token = makeToken(user.id, 'verify', 24 * 3600_000);
+    await mailer.send({ to: user.email, subject: 'Verify your SafeMap email', text: `Open this link to verify your email address for SafeMap:\n${baseUrl(req)}/#/verify?token=${token}\n\nIf you did not create a SafeMap account, ignore this email.\n` });
+    return { ok: true };
+  });
+
+  router.add('POST', '/api/auth/verify', { limit: ['verify-token', 20, 3600_000] }, ({ body }) => {
+    const row = useToken(body.token, 'verify');
+    db.prepare('UPDATE users SET email_verified = 1 WHERE id = ?').run(row.user_id);
     return { ok: true };
   });}

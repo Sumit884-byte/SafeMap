@@ -42,6 +42,13 @@ export function loadConfig(env = process.env, root = process.cwd()) {
       model: env.LLM_MODEL || 'gpt-4o-mini'
     } : null,
     // Browser origins allowed to call the API cross-origin (e.g. a static host in front). Empty = same-origin only.
-    allowedOrigins: list(env.ALLOWED_ORIGINS)
+    allowedOrigins: list(env.ALLOWED_ORIGINS),
+    // Public address of the app, used in emails (for example https://safemap.example.com)
+    publicUrl: (env.PUBLIC_URL || '').replace(/\/+$/, ''),
+    smtp: env.SMTP_HOST ? {
+      host: env.SMTP_HOST, port: Number(env.SMTP_PORT) || (env.SMTP_SECURE === '1' ? 465 : 587), secure: env.SMTP_SECURE === '1',
+      user: env.SMTP_USER || '', pass: env.SMTP_PASS || '', from: env.SMTP_FROM || env.SMTP_USER || 'no-reply@localhost',
+      allowInsecureAuth: env.SMTP_ALLOW_INSECURE_AUTH === '1'
+    } : null
   };
 }

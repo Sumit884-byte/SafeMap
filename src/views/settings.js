@@ -23,11 +23,11 @@ function accountCard() {
       ${field({ id: 'aPass', label: 'Password', hint: 'At least 10 characters. Stored only as a salted scrypt hash.', control: html`<input type="password" id="aPass" autocomplete="current-password" maxlength="200">` })}
       <div id="aCodeWrap" hidden>${field({ id: 'aCode', label: 'Authenticator code', hint: 'The 6-digit code from your authenticator app.', control: html`<input type="text" id="aCode" inputmode="numeric" autocomplete="one-time-code" maxlength="7">` })}</div>
       <p class="form-status" id="aStatus" role="status"></p>
-      <div class="form-actions"><button type="submit" class="btn btn-primary" id="aSubmit">Sign in</button></div>
+      <div class="form-actions"><button type="button" class="btn btn-link" id="btnForgot" style="margin-right:auto">Forgot password?</button><button type="submit" class="btn btn-primary" id="aSubmit">Sign in</button></div>
     </form></section>`;
   const sync = getSyncStatus();
   return html`<section class="card"><h2>Account and sync</h2>
-    <p>Signed in as <strong>${state.user.email}</strong>${state.user.role !== 'user' ? html` <span class="q-badge q-info">${state.user.role}</span>` : ''}.</p>
+    <p>Signed in as <strong>${state.user.email}</strong> ${state.user.emailVerified ? html`<span class="q-badge q-good">email verified</span>` : html`<span class="q-badge q-warn">email not verified</span> <button type="button" class="btn btn-outline btn-sm" id="btnVerify">Send verification email</button>`}${state.user.role !== 'user' ? html` <span class="q-badge q-info">${state.user.role}</span>` : ''}.</p>
     <label class="check"><input type="checkbox" id="syncOn" ${isSyncEnabled() ? html`checked` : ''}><span><strong>Sync my data to my account.</strong> Contacts, emergency profile, trips, notes, saved routes. Encrypted on the server (AES-256-GCM). Turn off to keep everything on this device only.</span></label>
     <p class="small muted" id="syncInfo">${isSyncEnabled() ? (sync.lastSyncAt ? `Last synced ${timeAgo(sync.lastSyncAt)}.` : 'Not synced yet.') : 'Sync is off.'} ${store.dirtyCount() && isSyncEnabled() ? `${store.dirtyCount()} change(s) waiting.` : ''} ${sync.lastError ? `Last error: ${sync.lastError}` : ''}</p>
     ${sync.conflicts ? html`<div class="callout warn">${sync.conflicts} item(s) were edited in two places. The newer server version was kept and your local edit was saved as an item marked "(conflicted copy)". Review and delete whichever you do not need. <button type="button" class="btn btn-outline btn-sm" id="btnClearConf">Dismiss</button></div>` : ''}
@@ -93,6 +93,8 @@ export function mount(root) {
         }
       });
     });
+    root.querySelector('#btnForgot')?.addEventListener('click', forgotDialog);
+    root.querySelector('#btnVerify')?.addEventListener('click', async (e) => { await withBusy(e.currentTarget, async () => { try { await post('/api/me/verify/send'); toast('Check your email for the verification link'); } catch (err) { toast(err.message, { tone: 'error' }); } }); });
     root.querySelector('#btnLogout')?.addEventListener('click', async () => { await logout(); toast('Signed out. Your data stays on this device.'); });
     root.querySelector('#syncOn')?.addEventListener('change', async (e) => {
       setSyncEnabled(e.target.checked);
@@ -147,6 +149,20 @@ export function mount(root) {
         e.preventDefault();
         try { await post('/api/me/totp/disable', { password: el.querySelector('#toPw').value, code: el.querySelector('#toCode').value }); const me = await get('/api/auth/me'); setUser(me.user); dlg.close(); toast('Two-factor sign-in is off'); }
         catch (err) { const s = el.querySelector('#toSt'); s.className = 'form-status error'; s.textContent = err.message; }
+      }) });
+  }
+  function forgotDialog() {
+    openDialog({ title: 'Reset your password', body: html`<form id="fgForm" novalidate>
+      <p class="dlg-text">Enter your account email. If an account exists, we will send a link that works for one hour.</p>
+      ${field({ id: 'fgEmail', label: 'Email', control: html`<input type="email" id="fgEmail" autocomplete="email" autofocus>` })}
+      <p class="form-status" id="fgSt" role="status"></p><div class="form-actions"><button class="btn btn-primary" type="submit">Send reset link</button></div></form>`,
+      onMount: (el, dlg) => el.querySelector('#fgForm').addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const email = el.querySelector('#fgEmail').value.trim();
+        showFieldError(el, 'fgEmail', validEmail(email) ? '' : 'Enter a valid email address'); if (!validEmail(email)) return;
+        const st = el.querySelector('#fgSt');
+        try { await post('/api/auth/forgot', { email }); st.className = 'form-status ok'; st.textContent = 'If an account exists for that email, a reset link is on its way.'; }
+        catch (err) { st.className = 'form-status error'; st.textContent = err.message; }
       }) });
   }
   function passwordDialog() {
