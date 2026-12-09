@@ -1,0 +1,33 @@
+# Render blueprint: one web service from the Dockerfile with a persistent disk for the SQLite database.
+# In Render: New > Blueprint > pick this repo. Then fill in the variables marked sync: false.
+services:
+  - type: web
+    name: safemap
+    runtime: docker
+    plan: starter            # persistent disks need a paid plan
+    healthCheckPath: /api/config
+    disk:
+      name: safemap-data
+      mountPath: /data
+      sizeGB: 1
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: DATA_DIR
+        value: /data
+      - key: TRUST_PROXY
+        value: "1"
+      - key: DATA_ENCRYPTION_KEY   # generate with: npm run keygen   (keep a copy: losing it makes synced data unreadable)
+        sync: false
+      - key: PUBLIC_URL            # e.g. https://safemap.onrender.com
+        sync: false
+      - key: ADMIN_EMAILS
+        sync: false
+      - key: SMTP_HOST
+        sync: false
+      - key: SMTP_USER
+        sync: false
+      - key: SMTP_PASS
+        sync: false
+      - key: SMTP_FROM
+        sync: false

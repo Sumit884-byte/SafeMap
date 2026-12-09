@@ -1,0 +1,15 @@
+node_modules
+dist
+data
+.git
+.vercel
+.env
+.env.*
+!.env.example
+test-results
+tests
+video
+scripts/.cache
+*.db
+*.db-wal
+*.db-shm

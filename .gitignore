@@ -14,3 +14,6 @@ test-results/
 *.db
 *.db-wal
 *.db-shm
+.vercel
+.env*
+!.env.example

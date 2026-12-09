@@ -83,6 +83,22 @@ npm start            # server + app on http://localhost:8787
 
 For development, run `npm run dev:server` and `npm run dev` in two terminals. Vite on http://localhost:5173 proxies `/api` to the server.
 
+### Deploying the full app (server + frontend)
+
+The server keeps its data in a SQLite file, so it needs a host with a persistent disk. Vercel functions do not have one, which is why the Vercel site runs without the server.
+
+With Docker:
+
+```bash
+docker build -t safemap .
+docker run -d -p 8787:8787 -v safemap-data:/data \
+  -e DATA_ENCRYPTION_KEY="$(node server/cli.js keygen)" \
+  -e PUBLIC_URL=https://your-domain.example safemap
+```
+
+Keep a copy of the encryption key: without it, synced data cannot be read. The image runs as a non-root user, stores the database in `/data`, and has a health check on `/api/config`.
+
+On Render, `render.yaml` sets up the service and a 1 GB disk (New > Blueprint, then fill in the secret variables). Railway, Fly.io or any VPS also work with the Dockerfile: mount a volume at `/data`.
 The frontend also works with no server at all (for example on Vercel as a static site). Then accounts, community reports, feedback, sync and admin are unavailable, and everything saved on the device still works. `vercel.json` sets the security headers for that mode.
 
 ## Environment variables
