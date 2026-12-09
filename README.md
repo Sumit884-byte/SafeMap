@@ -1,5 +1,7 @@
 # SafeMap
 
+https://safemap-nine.vercel.app
+
 A personal safety and travel companion. It combines emergency tools, safety guides, trip and route planning, community reports, a built-in safety assistant and an offline mode. It works worldwide and goes deeper for India.
 
 SafeMap labels where every piece of safety information comes from and how far to trust it. It does not invent scores, ratings, incidents or emergency numbers, and it never claims it has called, alerted or messaged anyone.
