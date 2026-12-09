@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { openDb } from './db.js';
 import { HttpError, Reply, sendJson, readJson, parseCookies, createLimiter, sha256 } from './util.js';
-import { registerAuth, sessionUser } from './handlers/auth.js';
+import { registerAuth, sessionUser, seedDemo } from './handlers/auth.js';
 import { registerReports } from './handlers/reports.js';
 import { registerSync } from './handlers/sync.js';
 import { registerAdmin } from './handlers/admin.js';
@@ -55,6 +55,7 @@ export function createServer(config) {
     }
   };
   [registerAuth, registerReports, registerSync, registerAdmin, registerMisc, registerShare].forEach(reg => reg(router, ctx));
+  ctx.ready = seedDemo(db, config).catch(e => console.error('[demo seed]', e));
 
   const clientIp = (req) => {
     if (config.trustProxy) {

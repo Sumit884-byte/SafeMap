@@ -58,9 +58,22 @@ function checkPassword(raw, name = 'Password') {
   return raw;
 }
 
+// Demo mode: make sure the shared demo account exists with the published password
+export async function seedDemo(db, config) {
+  if (!config.demo) return;
+  const { email, password } = config.demo;
+  const hash = await hashPassword(password);
+  const row = db.prepare('SELECT id FROM users WHERE email = ?').get(email);
+  if (row) db.prepare("UPDATE users SET pass_hash = ?, role = 'user', totp_enabled = 0, totp_secret = NULL WHERE id = ?").run(hash, row.id);
+  else db.prepare("INSERT INTO users (id, email, pass_hash, role, created_at, email_verified) VALUES (?,?,?,'user',?,1)").run(newId(), email, hash, Date.now());
+}
+
+const DEMO_BLOCKED = 'This is the shared demo account, so this is turned off. Create your own account to use it.';
 const publicUser = (u) => ({ id: u.id, email: u.email, role: u.role, totpEnabled: !!(u.totp_enabled ?? u.totpEnabled), emailVerified: !!(u.email_verified ?? u.emailVerified) });
 
 export function registerAuth(router, { db, config, limiter, mailer }) {
+  const isDemo = (email) => !!config.demo && String(email).toLowerCase() === config.demo.email;
+  const noDemo = (user) => { if (isDemo(user.email)) throw new HttpError(403, DEMO_BLOCKED); };
   router.add('POST', '/api/auth/register', { limit: ['register', 8, 3600_000] }, async ({ body, secureCookie }) => {
     const email = checkEmail(body.email);
     const password = checkPassword(body.password);
@@ -76,7 +89,7 @@ export function registerAuth(router, { db, config, limiter, mailer }) {
     const email = checkEmail(body.email);
     const password = typeof body.password === 'string' ? body.password.slice(0, 200) : '';
     // Also throttle per account so a distributed guess against one email is slowed
-    if (!limiter.check(`login-acct:${email}`, 10, 15 * 60_000)) throw new HttpError(429, 'Too many attempts. Please try again later.');
+    if (!isDemo(email) && !limiter.check(`login-acct:${email}`, 10, 15 * 60_000)) throw new HttpError(429, 'Too many attempts. Please try again later.');
     const user = db.prepare('SELECT * FROM users WHERE email = ?').get(email);
     const ok = await verifyPassword(password, user ? user.pass_hash : DUMMY);
     if (!user || !ok) throw new HttpError(401, 'Incorrect email or password');
@@ -97,6 +110,7 @@ export function registerAuth(router, { db, config, limiter, mailer }) {
   router.add('GET', '/api/auth/me', {}, ({ user }) => ({ user: user ? publicUser(user) : null }));
 
   router.add('POST', '/api/me/password', { role: 'user', limit: ['password', 10, 3600_000] }, async ({ body, user, req, secureCookie }) => {
+    noDemo(user);
     const row = db.prepare('SELECT pass_hash FROM users WHERE id = ?').get(user.id);
     if (!(await verifyPassword(String(body.current || ''), row.pass_hash))) throw new HttpError(401, 'Current password is incorrect');
     const next = checkPassword(body.next, 'New password');
@@ -121,6 +135,7 @@ export function registerAuth(router, { db, config, limiter, mailer }) {
   });
 
   router.add('DELETE', '/api/me', { role: 'user', limit: ['delete', 5, 3600_000] }, async ({ body, user, secureCookie }) => {
+    noDemo(user);
     const row = db.prepare('SELECT pass_hash FROM users WHERE id = ?').get(user.id);
     if (!(await verifyPassword(String(body.password || ''), row.pass_hash))) throw new HttpError(401, 'Password is incorrect');
     if (body.deleteReports === true) {
@@ -136,6 +151,7 @@ export function registerAuth(router, { db, config, limiter, mailer }) {
 
   // ----- Two-factor sign-in (authenticator app) -----
   router.add('POST', '/api/me/totp/setup', { role: 'user', limit: ['totp', 10, 3600_000] }, ({ user }) => {
+    noDemo(user);
     if (user.totpEnabled) throw new HttpError(409, 'Two-factor sign-in is already on');
     const secret = base32Encode(crypto.randomBytes(20));
     // Stored encrypted but not enabled until the user proves their app works
@@ -186,7 +202,7 @@ export function registerAuth(router, { db, config, limiter, mailer }) {
     needMailer(req);
     const email = checkEmail(body.email);
     if (!limiter.check(`forgot-acct:${email}`, 3, 3600_000)) return { ok: true };
-    const user = db.prepare('SELECT id FROM users WHERE email = ?').get(email);
+    const user = isDemo(email) ? null : db.prepare('SELECT id FROM users WHERE email = ?').get(email);
     if (user) {
       const token = makeToken(user.id, 'reset', 3600_000);
       try {

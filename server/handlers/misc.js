@@ -17,6 +17,8 @@ export function registerMisc(router, { db, config }) {
   router.add('GET', '/api/config', {}, () => ({
     accounts: true,
     assistant: { generative: !!config.llm },
+    // Published on purpose: the demo account is shared and holds no personal data
+    demo: config.demo ? { email: config.demo.email, password: config.demo.password } : null,
     time: Date.now()
   }));
 

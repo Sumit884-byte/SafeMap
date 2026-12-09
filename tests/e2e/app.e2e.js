@@ -445,3 +445,29 @@ test('live sharing: sender starts, a second browser sees the position, stopping 
   assert.equal(srv.db.prepare('SELECT COUNT(*) AS n FROM shares WHERE lat IS NOT NULL').get().n, 0);
   await owner.context.close(); await viewer.context.close();
 });
+test('demo server: one-click demo sign-in, demo limits shown, normal sign-up still works', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'safemap-demo-'));
+  const demoSrv = createServer(loadConfig({ DATA_DIR: dir, DATA_ENCRYPTION_KEY: crypto.randomBytes(32).toString('base64'), DIST_DIR: path.resolve('dist'), DEMO_MODE: '1' }, process.cwd()));
+  await demoSrv.ctx.ready;
+  await new Promise(r => demoSrv.server.listen(0, '127.0.0.1', r));
+  const demoBase = `http://127.0.0.1:${demoSrv.server.address().port}`;
+  const { page, context } = await newPage();
+  try {
+    await page.goto(`${demoBase}/#/settings`);
+    await page.waitForSelector('#btnDemo');
+    assert.match(await page.textContent('#viewRoot'), /demo@safemap\.app/);
+    await page.click('#btnDemo');
+    await page.waitForSelector('text=Signed in as');
+    assert.match(await page.textContent('#viewRoot'), /shared demo account/);
+    assert.equal(await page.locator('#syncOn, #btn2fa, #btnPass, #btnDelAcct').count(), 0, 'risky controls hidden for the demo account');
+    await page.click('#lnkOwn');
+    await page.waitForSelector('[data-auth="register"][aria-selected="true"]');
+    await page.fill('#aEmail', 'newperson@example.com'); await page.fill('#aPass', 'correct horse battery'); await page.click('#aSubmit');
+    await page.waitForSelector('text=newperson@example.com');
+    assert.equal(await page.locator('#syncOn').count(), 1, 'own accounts get sync');
+  } finally {
+    await context.close();
+    await new Promise(r => demoSrv.server.close(r));
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

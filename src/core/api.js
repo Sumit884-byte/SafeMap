@@ -2,7 +2,7 @@
  * Talks to the optional SafeMap server. If the page is hosted without the server (or the device is offline),
  * `state.serverUp` is false and every feature that needs it explains that instead of failing silently.
  */
-export const state = { serverUp: null, user: null, generative: false, checked: false };
+export const state = { serverUp: null, user: null, generative: false, checked: false, demo: null };
 const bus = new EventTarget();
 export const onApiChange = (fn) => { bus.addEventListener('change', fn); return () => bus.removeEventListener('change', fn); };
 const emit = () => bus.dispatchEvent(new Event('change'));
@@ -46,6 +46,7 @@ export async function init() {
     const cfg = await get('/api/config', { timeoutMs: 5000 });
     state.serverUp = true;
     state.generative = !!cfg.assistant?.generative;
+    state.demo = cfg.demo || null;
     const me = await get('/api/auth/me').catch(() => ({ user: null }));
     state.user = me.user;
   } catch {

@@ -13,13 +13,18 @@ import { LOCATION_PRIVACY } from '../core/location.js';
 
 export const validEmail = (e) => /^[^\s@]{1,64}@[^\s@]{1,255}\.[^\s@]{2,}$/.test(String(e).trim());
 
+const isDemoUser = () => !!state.demo && state.user?.email === state.demo.email;
+
 function accountCard() {
   if (state.serverUp === false) return html`<section class="card"><h2>Account and sync</h2><div class="callout warn">The SafeMap server is not reachable (or this copy of SafeMap is hosted without one), so accounts and sync are unavailable. Everything you save still works on this device.</div></section>`;
   if (!state.user) return html`<section class="card"><h2>Account and sync</h2>
     <p>An account is optional. It lets you back up and sync contacts, notes, trips and your emergency profile between devices. Without an account, all of that stays only on this device.</p>
     <div class="tabs" role="tablist"><button type="button" class="tab" role="tab" aria-selected="true" data-auth="login">Sign in</button><button type="button" class="tab" role="tab" aria-selected="false" data-auth="register">Create account</button></div>
-    <form id="authForm" novalidate style="margin-top:12px">
-      ${field({ id: 'aEmail', label: 'Email', control: html`<input type="email" id="aEmail" autocomplete="email" maxlength="254">` })}
+    ${state.demo ? html`<div class="callout info" style="margin-top:12px"><strong>Demo server.</strong> Sign in with the shared demo account to try accounts, or create your own.
+      <div class="row" style="margin-top:8px"><span class="small">Email <code>${state.demo.email}</code> · Password <code>${state.demo.password}</code></span>
+      <button type="button" class="btn btn-outline btn-sm" id="btnDemo">Use the demo account</button></div>
+      <p class="small" style="margin-top:6px">Anyone can use the demo account, so do not save real personal details while signed in to it. Data on this server is reset whenever it restarts.</p></div>` : ''}
+    <form id="authForm" novalidate style="margin-top:12px">      ${field({ id: 'aEmail', label: 'Email', control: html`<input type="email" id="aEmail" autocomplete="email" maxlength="254">` })}
       ${field({ id: 'aPass', label: 'Password', hint: 'At least 10 characters. Stored only as a salted scrypt hash.', control: html`<input type="password" id="aPass" autocomplete="current-password" maxlength="200">` })}
       <div id="aCodeWrap" hidden>${field({ id: 'aCode', label: 'Authenticator code', hint: 'The 6-digit code from your authenticator app.', control: html`<input type="text" id="aCode" inputmode="numeric" autocomplete="one-time-code" maxlength="7">` })}</div>
       <p class="form-status" id="aStatus" role="status"></p>
@@ -27,12 +32,12 @@ function accountCard() {
     </form></section>`;
   const sync = getSyncStatus();
   return html`<section class="card"><h2>Account and sync</h2>
-    <p>Signed in as <strong>${state.user.email}</strong> ${state.user.emailVerified ? html`<span class="q-badge q-good">email verified</span>` : html`<span class="q-badge q-warn">email not verified</span> <button type="button" class="btn btn-outline btn-sm" id="btnVerify">Send verification email</button>`}${state.user.role !== 'user' ? html` <span class="q-badge q-info">${state.user.role}</span>` : ''}.</p>
-    <label class="check"><input type="checkbox" id="syncOn" ${isSyncEnabled() ? html`checked` : ''}><span><strong>Sync my data to my account.</strong> Contacts, emergency profile, trips, notes, saved routes. Encrypted on the server (AES-256-GCM). Turn off to keep everything on this device only.</span></label>
-    <p class="small muted" id="syncInfo">${isSyncEnabled() ? (sync.lastSyncAt ? `Last synced ${timeAgo(sync.lastSyncAt)}.` : 'Not synced yet.') : 'Sync is off.'} ${store.dirtyCount() && isSyncEnabled() ? `${store.dirtyCount()} change(s) waiting.` : ''} ${sync.lastError ? `Last error: ${sync.lastError}` : ''}</p>
+    <p>Signed in as <strong>${state.user.email}</strong> ${isDemoUser() ? '' : state.user.emailVerified ? html`<span class="q-badge q-good">email verified</span>` : html`<span class="q-badge q-warn">email not verified</span> <button type="button" class="btn btn-outline btn-sm" id="btnVerify">Send verification email</button>`}${state.user.role !== 'user' ? html` <span class="q-badge q-info">${state.user.role}</span>` : ''}.</p>
+    ${isDemoUser() ? html`<div class="callout warn">You are signed in to the <strong>shared demo account</strong>. Sync, password changes, two-factor sign-in and account deletion are turned off for it, so other visitors cannot see or change your data. <a href="#/settings" id="lnkOwn">Create your own account</a> to use them.</div>` : html`<label class="check"><input type="checkbox" id="syncOn" ${isSyncEnabled() ? html`checked` : ''}><span><strong>Sync my data to my account.</strong> Contacts, emergency profile, trips, notes, saved routes. Encrypted on the server (AES-256-GCM). Turn off to keep everything on this device only.</span></label>`}
+    ${isDemoUser() ? html`<div class="row" style="margin-top:10px"><button type="button" class="btn btn-outline btn-sm" id="btnLogout">Sign out</button></div></section>` : html`<p class="small muted" id="syncInfo">${isSyncEnabled() ? (sync.lastSyncAt ? `Last synced ${timeAgo(sync.lastSyncAt)}.` : 'Not synced yet.') : 'Sync is off.'} ${store.dirtyCount() && isSyncEnabled() ? `${store.dirtyCount()} change(s) waiting.` : ''} ${sync.lastError ? `Last error: ${sync.lastError}` : ''}</p>
     ${sync.conflicts ? html`<div class="callout warn">${sync.conflicts} item(s) were edited in two places. The newer server version was kept and your local edit was saved as an item marked "(conflicted copy)". Review and delete whichever you do not need. <button type="button" class="btn btn-outline btn-sm" id="btnClearConf">Dismiss</button></div>` : ''}
     <p class="small" style="margin-top:10px"><strong>Two-factor sign-in:</strong> ${state.user.totpEnabled ? 'on' : 'off'}. ${state.user.totpEnabled ? '' : 'Recommended, especially for moderators and admins.'} <button type="button" class="btn btn-outline btn-sm" id="btn2fa">${state.user.totpEnabled ? 'Turn off' : 'Set up'}</button></p>
-    <div class="row"><button type="button" class="btn btn-outline btn-sm" id="btnSyncNow">Sync now</button><button type="button" class="btn btn-outline btn-sm" id="btnPass">Change password</button><button type="button" class="btn btn-outline btn-sm" id="btnLogout">Sign out</button></div></section>`;
+    <div class="row"><button type="button" class="btn btn-outline btn-sm" id="btnSyncNow">Sync now</button><button type="button" class="btn btn-outline btn-sm" id="btnPass">Change password</button><button type="button" class="btn btn-outline btn-sm" id="btnLogout">Sign out</button></div></section>`}`;
 }
 
 function dataCard() {
@@ -40,10 +45,10 @@ function dataCard() {
     <p>Contacts, profile, trips, notes, saved routes and settings are stored in this browser (localStorage). They are not encrypted on the device, so anyone who can open this browser profile can read them. Use a device lock, and avoid saving passwords in notes.</p>
     <div class="row" style="margin-top:10px"><button type="button" class="btn btn-outline btn-sm" id="btnExport">Export my data</button>
     <label class="btn btn-outline btn-sm" for="importFile" style="cursor:pointer">Import from file</label><input type="file" id="importFile" accept="application/json" class="visually-hidden">
-    ${state.user ? html`<button type="button" class="btn btn-outline btn-sm" id="btnExportAcct">Download my account data</button>` : ''}</div>
+    ${state.user && !isDemoUser() ? html`<button type="button" class="btn btn-outline btn-sm" id="btnExportAcct">Download my account data</button>` : ''}</div>
     <h3>Delete</h3>
     <div class="row"><button type="button" class="btn btn-danger-outline btn-sm" id="btnWipe">Delete all data on this device</button>
-    ${state.user ? html`<button type="button" class="btn btn-danger-outline btn-sm" id="btnDelAcct">Delete my account</button>` : ''}</div></section>`;
+    ${state.user && !isDemoUser() ? html`<button type="button" class="btn btn-danger-outline btn-sm" id="btnDelAcct">Delete my account</button>` : ''}</div></section>`;
 }
 
 export function mount(root) {
@@ -92,6 +97,19 @@ export function mount(root) {
           if (err.data?.needsCode) { root.querySelector('#aCodeWrap').hidden = false; root.querySelector('#aCode').focus(); }
         }
       });
+    });
+    root.querySelector('#btnDemo')?.addEventListener('click', () => {
+      // Fill in the published demo details and sign in through the normal form
+      root.querySelector('[data-auth="login"]').click();
+      root.querySelector('#aEmail').value = state.demo.email;
+      root.querySelector('#aPass').value = state.demo.password;
+      root.querySelector('#authForm').requestSubmit();
+    });
+    root.querySelector('#lnkOwn')?.addEventListener('click', async (e) => {
+      e.preventDefault();
+      await logout();
+      root.querySelector('[data-auth="register"]')?.click();
+      root.querySelector('#aEmail')?.focus();
     });
     root.querySelector('#btnForgot')?.addEventListener('click', forgotDialog);
     root.querySelector('#btnVerify')?.addEventListener('click', async (e) => { await withBusy(e.currentTarget, async () => { try { await post('/api/me/verify/send'); toast('Check your email for the verification link'); } catch (err) { toast(err.message, { tone: 'error' }); } }); });

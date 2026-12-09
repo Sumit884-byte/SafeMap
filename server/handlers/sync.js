@@ -14,6 +14,8 @@ const MAX_RECORDS_PER_USER = 3000;
 const canonical = (v) => JSON.stringify(v, (_, x) => (x && typeof x === 'object' && !Array.isArray(x) ? Object.fromEntries(Object.entries(x).sort(([a], [b]) => a.localeCompare(b))) : x));
 
 export function registerSync(router, { db, config }) {
+  // The shared demo account must not store anyone's personal data where the next visitor could read it
+  const noDemo = (user) => { if (config.demo && user.email === config.demo.email) throw new HttpError(403, 'Sync is off for the shared demo account. Create your own account to sync your data.'); };
   const readState = (userId) => {
     const out = Object.fromEntries(SYNC_COLLECTIONS.map(c => [c, []]));
     for (const r of db.prepare('SELECT * FROM user_data WHERE user_id = ?').all(userId)) {
@@ -26,9 +28,10 @@ export function registerSync(router, { db, config }) {
     return out;
   };
 
-  router.add('GET', '/api/sync', { role: 'user' }, ({ user }) => ({ records: readState(user.id), serverTime: Date.now() }));
+  router.add('GET', '/api/sync', { role: 'user' }, ({ user }) => { noDemo(user); return { records: readState(user.id), serverTime: Date.now() }; });
 
   router.add('POST', '/api/sync', { role: 'user', limit: ['sync', 120, 3600_000], maxBody: 2_000_000 }, ({ body, user }) => {
+    noDemo(user);
     const changes = body.changes && typeof body.changes === 'object' ? body.changes : {};
     const flat = [];
     for (const [collection, list] of Object.entries(changes)) {

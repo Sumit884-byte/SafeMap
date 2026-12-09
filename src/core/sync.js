@@ -27,7 +27,9 @@ let running = false;
 let timer = null;
 
 export function canSync() {
-  return isSyncEnabled() && state.serverUp && !!state.user && navigator.onLine;
+  // Never upload personal data to the shared demo account
+  const demoUser = !!state.demo && state.user?.email === state.demo.email;
+  return isSyncEnabled() && state.serverUp && !!state.user && !demoUser && navigator.onLine;
 }
 
 export function scheduleSync(delayMs = 2500) {

@@ -44,7 +44,10 @@ export function loadConfig(env = process.env, root = process.cwd()) {
     // Browser origins allowed to call the API cross-origin (e.g. a static host in front). Empty = same-origin only.
     allowedOrigins: list(env.ALLOWED_ORIGINS),
     // Public address of the app, used in emails (for example https://safemap.example.com)
-    publicUrl: (env.PUBLIC_URL || '').replace(/\/+$/, ''),
+    publicUrl: (env.PUBLIC_URL || env.RENDER_EXTERNAL_URL || '').replace(/\/+$/, ''),
+    // Demo mode: a shared demo account is created at start-up and its sign-in details are shown in the app.
+    // Meant for public demos only. Anyone can use that account, so it cannot sync, change its password or turn on 2FA.
+    demo: env.DEMO_MODE === '1' ? { email: (env.DEMO_EMAIL || 'demo@safemap.app').toLowerCase(), password: env.DEMO_PASSWORD || 'safemap-demo-2026' } : null,
     smtp: env.SMTP_HOST ? {
       host: env.SMTP_HOST, port: Number(env.SMTP_PORT) || (env.SMTP_SECURE === '1' ? 465 : 587), secure: env.SMTP_SECURE === '1',
       user: env.SMTP_USER || '', pass: env.SMTP_PASS || '', from: env.SMTP_FROM || env.SMTP_USER || 'no-reply@localhost',

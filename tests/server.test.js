@@ -563,3 +563,55 @@ test('live sharing: create, update, view, stop erases the position, expiry erase
   assert.equal(v2.data.ended, 'expired');
   assert.equal(srv.db.prepare('SELECT COUNT(*) AS n FROM shares WHERE lat IS NOT NULL').get().n, 0);
 });
+test('demo mode: shared account exists, is published in config, and cannot be locked or used to store data', async () => {
+  const cfg = loadConfig({ DATA_DIR: path.join(tmp, 'demo'), DATA_ENCRYPTION_KEY: KEY, DIST_DIR: path.join(tmp, 'dist'), DEMO_MODE: '1' }, tmp);
+  const demo = createServer(cfg);
+  await demo.ctx.ready;
+  await new Promise(r => demo.server.listen(0, '127.0.0.1', r));
+  const url = `http://127.0.0.1:${demo.server.address().port}`;
+  const call = async (method, p, body, cookie) => {
+    const res = await fetch(url + p, { method, headers: { 'Content-Type': 'application/json', 'X-SafeMap-Client': '1', ...(cookie ? { Cookie: cookie } : {}) }, body: body ? JSON.stringify(body) : undefined });
+    return { status: res.status, data: await res.json(), cookie: (res.headers.get('set-cookie') || '').split(';')[0] };
+  };
+  try {
+    const config = await call('GET', '/api/config');
+    assert.deepEqual(config.data.demo, { email: 'demo@safemap.app', password: 'safemap-demo-2026' });
+
+    const login = await call('POST', '/api/auth/login', { email: 'demo@safemap.app', password: 'safemap-demo-2026' });
+    assert.equal(login.status, 200);
+    const ck = login.cookie;
+    assert.equal((await call('GET', '/api/sync', null, ck)).status, 403);
+    assert.equal((await call('POST', '/api/sync', { changes: {} }, ck)).status, 403);
+    assert.equal((await call('POST', '/api/me/password', { current: 'safemap-demo-2026', next: 'hijacked password!' }, ck)).status, 403);
+    assert.equal((await call('POST', '/api/me/totp/setup', {}, ck)).status, 403);
+    assert.equal((await call('DELETE', '/api/me', { password: 'safemap-demo-2026' }, ck)).status, 403);
+
+    // Wrong-password guesses cannot lock other visitors out of the shared account
+    for (let i = 0; i < 12; i++) await call('POST', '/api/auth/login', { email: 'demo@safemap.app', password: 'wrong-password-1' });
+    demo.ctx.limiter.clear(); // the per-IP limit is separate and still applies
+    assert.equal((await call('POST', '/api/auth/login', { email: 'demo@safemap.app', password: 'safemap-demo-2026' })).status, 200);
+
+    // No reset email is ever sent for the demo account
+    const before = demo.ctx.mailer.sent.length;
+    assert.equal((await call('POST', '/api/auth/forgot', { email: 'demo@safemap.app' })).status, 200);
+    assert.equal(demo.ctx.mailer.sent.length, before);
+
+    // Normal sign-up still works and those accounts have every feature
+    const reg = await call('POST', '/api/auth/register', { email: 'visitor@example.com', password: 'correct horse battery' });
+    assert.equal(reg.status, 201);
+    assert.equal((await call('GET', '/api/sync', null, reg.cookie)).status, 200);
+
+    // Restarting re-seeds the published password even if it was changed in the database
+    demo.db.prepare("UPDATE users SET pass_hash = 'x' WHERE email = 'demo@safemap.app'").run();
+    await (await import('../server/handlers/auth.js')).seedDemo(demo.db, cfg);
+    assert.equal((await call('POST', '/api/auth/login', { email: 'demo@safemap.app', password: 'safemap-demo-2026' })).status, 200);
+  } finally {
+    await new Promise(r => demo.server.close(r));
+  }
+});
+
+test('config: PUBLIC_URL falls back to the Render URL; demo is off unless asked for', () => {
+  const a = loadConfig({ DATA_DIR: path.join(tmp, 'c1'), DATA_ENCRYPTION_KEY: KEY, RENDER_EXTERNAL_URL: 'https://safemap.onrender.com/' }, tmp);
+  assert.equal(a.publicUrl, 'https://safemap.onrender.com');
+  assert.equal(a.demo, null);
+});

@@ -83,6 +83,16 @@ npm start            # server + app on http://localhost:8787
 
 For development, run `npm run dev:server` and `npm run dev` in two terminals. Vite on http://localhost:5173 proxies `/api` to the server.
 
+### Public demo on Render (free)
+
+[![Deploy to Render](https://render.com/images/deploy-to-render-button.svg)](https://render.com/deploy?repo=https://github.com/alwaysalearner1234/SafeMap)
+
+`render.yaml` deploys the full app on Render's free plan in demo mode. Nothing needs to be filled in: Render generates the encryption key and provides the public address.
+
+- Anyone can sign in with the shared demo account: **demo@safemap.app** / **safemap-demo-2026** (shown on the sign-in screen with a one-click button). Sync, password change, two-factor sign-in and account deletion are off for it, so visitors cannot lock each other out or see each other's data.
+- Visitors can also create their own accounts, which have every feature.
+- Free-plan limits: the service sleeps after 15 minutes without visitors and takes about a minute to wake. Its disk is not kept, so all accounts and reports are wiped on every restart, redeploy or sleep. The demo account is recreated each time.
+- For real use, switch to the persistent setup at the bottom of `render.yaml` (paid plan with a disk).
 ### Deploying the full app (server + frontend)
 
 The server keeps its data in a SQLite file, so it needs a host with a persistent disk. Vercel functions do not have one, which is why the Vercel site runs without the server.
