@@ -2,30 +2,15 @@
  * SafeMap - Map Manager
  * Leaflet initialization, layer management, markers, routes and level-of-detail.
  * Global layers: nearby police/hospitals (OpenStreetMap), community reports, user location.
- * India layers: metros, road hotspots, safety infrastructure, dark spots, states (NCRB / MHA data).
+ * India layers: metros and states (compiled NCRB figures, shown without any rating).
  */
 
 import L from 'leaflet';
-import {
-  METRO_CITIES_DATA,
-  ALL_STATES_DATA,
-  ROAD_VULNERABILITY_HOTSPOTS,
-  SAFETY_INFRASTRUCTURE,
-  DARK_SPOTS_AUDIT
-} from './data.js';
+import { METRO_CITIES_DATA, ALL_STATES_DATA } from './data.js';
 import { getCountry, WORLD_VIEW } from './countries.js';
 import { t, fmtNum, fmtDate, countryName as countryNameFor } from './i18n.js';
 import { escapeHtml } from './services.js';
 
-export const REPORTS_STORAGE_KEY = 'suraksha_community_hazards';
-
-// Tier strings in data.js are English; map them to translation keys
-export const TIER_KEYS = {
-  'High Vigilance': 'tier.high',
-  'Moderate Caution': 'tier.moderate',
-  'Relatively Safer': 'tier.safer'
-};
-export const tierLabel = (tier) => (TIER_KEYS[tier] ? t(TIER_KEYS[tier]) : tier);
 
 export class SafeMapManager {
   constructor(containerId, onSelectEntity, getInsets = () => ({ left: 0, bottom: 0 })) {
@@ -40,10 +25,6 @@ export class SafeMapManager {
     this.layers = {
       states: L.layerGroup(),
       metros: L.layerGroup(),
-      hotspots: L.layerGroup(),
-      corridors: L.layerGroup(),
-      infrastructure: L.layerGroup(),
-      darkspots: L.layerGroup(),
       worldIndex: L.layerGroup(),
       lighting: L.layerGroup(),
       crime: L.layerGroup(),
@@ -58,10 +39,6 @@ export class SafeMapManager {
     this.activeLayers = {
       states: false, // Off by default to avoid clutter, can be toggled via filter chip
       metros: true,
-      hotspots: true,
-      corridors: true,
-      infrastructure: true,
-      darkspots: true,
       worldIndex: true,
       lighting: true,
       crime: true,
@@ -76,6 +53,8 @@ export class SafeMapManager {
     this.tileLayers = {};
     this.markers = new Map();
     this.nearbyPlaces = [];
+    this.reports = [];
+    this.onSelectReport = null;
   }
 
   init(countryCode) {
@@ -97,7 +76,7 @@ export class SafeMapManager {
     // Attribution
     L.control.attribution({
       position: 'bottomright',
-      prefix: 'SafeMap · © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> · NCRB &amp; MHA (India)'
+      prefix: 'SafeMap · © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> · NCRB (India, compiled)'
     }).addTo(this.map);
 
     // Watermark-Free Tile Sets
@@ -168,11 +147,8 @@ export class SafeMapManager {
   // Re-render every data layer (on start and when the language changes, so tooltips are translated)
   renderAll() {
     this.renderMetroCities();
-    this.renderRoadHotspotsAndCorridors();
-    this.renderSafetyInfrastructure();
-    this.renderDarkSpots();
     this.renderStateChoroplethBubbles();
-    this.loadCrowdsourcedHazards();
+    this.renderReports(this.reports);
     this.renderNearbyPlaces(this.nearbyPlaces);
     if (this.worldGeo) this.renderWorldIndex(this.worldGeo, this.countryData, this.onSelectCountry);
     if (this.lightingData) this.renderLighting(this.lightingData);
@@ -406,16 +382,8 @@ export class SafeMapManager {
     this.layers.metros.clearLayers();
 
     METRO_CITIES_DATA.forEach(metro => {
-      let badgeColor = '#10b981'; // Green / Safer
-      let glowColor = 'rgba(16, 185, 129, 0.4)';
-
-      if (metro.riskTier === 'High Vigilance') {
-        badgeColor = '#ef4444'; // Red, matching the legend
-        glowColor = 'rgba(239, 68, 68, 0.45)';
-      } else if (metro.riskTier === 'Moderate Caution') {
-        badgeColor = '#f59e0b'; // Amber
-        glowColor = 'rgba(245, 158, 11, 0.45)';
-      }
+      const badgeColor = '#38bdf8'; // one neutral colour: SafeMap does not rate cities
+      const glowColor = 'rgba(56, 189, 248, 0.35)';
 
       const icon = L.divIcon({
         className: 'metro-tactical-pin-wrapper',
@@ -429,7 +397,7 @@ export class SafeMapManager {
             <div class="metro-tag-pill">
               <span class="m-city-name">${metro.name}</span>
               <span class="m-score-tag" style="background: ${badgeColor}22; color: ${badgeColor}; border: 1px solid ${badgeColor}66;">
-                ${fmtNum(metro.safetyScore)}/100
+                ${fmtNum(metro.crimeRate)}
               </span>
             </div>
           </div>
@@ -448,7 +416,6 @@ export class SafeMapManager {
       marker.bindTooltip(`
         <div class="map-tooltip">
           <div class="tt-title">${metro.name}</div>
-          <div>${t('metric.safetyScore')} <b style="color:${badgeColor}">${fmtNum(metro.safetyScore)}/100</b> · ${tierLabel(metro.riskTier)}</div>
           <div>${t('metric.crimeRate')} <b>${fmtNum(metro.crimeRate)}</b> ${t('metric.perLakhWomenShort')}</div>
           <div>${t('metric.assault')} <b>${fmtNum(metro.sec354StreetAssault)}</b> · ${t('metric.stalking')} <b>${fmtNum(metro.sec354DStalking)}</b></div>
         </div>
@@ -459,91 +426,12 @@ export class SafeMapManager {
     });
   }
 
-  // Render Specific Road Hotspots & Highlighted Road Corridors (India)
-  renderRoadHotspotsAndCorridors() {
-    this.layers.hotspots.clearLayers();
-    this.layers.corridors.clearLayers();
-
-    ROAD_VULNERABILITY_HOTSPOTS.forEach(hotspot => {
-      const isHigh = hotspot.vulnerabilityGrade === 'High Vigilance';
-      const color = isHigh ? '#ef4444' : '#f59e0b';
-
-      // 1. Road Stretch Polyline
-      const polyline = L.polyline(hotspot.coords, {
-        color: color,
-        weight: 5,
-        opacity: 0.9,
-        lineCap: 'round',
-        lineJoin: 'round',
-        dashArray: isHigh ? '8, 6' : null
-      });
-
-      const glowLine = L.polyline(hotspot.coords, {
-        color: color,
-        weight: 12,
-        opacity: 0.28,
-        lineCap: 'round'
-      });
-
-      // 2. Central Hazard Warning Pin
-      const icon = L.divIcon({
-        className: 'corridor-hazard-pin-wrapper',
-        html: `
-          <div class="corridor-hazard-pin" style="--hazard-color: ${color};">
-            <div class="hazard-badge">
-              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6">
-                <path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/>
-                <line x1="12" y1="9" x2="12" y2="13"/>
-                <line x1="12" y1="17" x2="12.01" y2="17"/>
-              </svg>
-            </div>
-          </div>
-        `,
-        iconSize: [28, 28],
-        iconAnchor: [14, 14]
-      });
-
-      const centerMarker = L.marker([hotspot.lat, hotspot.lng], { icon, zIndexOffset: 900 });
-
-      const selectHotspot = () => {
-        this.onSelectEntity({ type: 'hotspot', data: hotspot });
-        this.flyToEntity(hotspot.lat, hotspot.lng, 13);
-      };
-
-      polyline.on('click', selectHotspot);
-      glowLine.on('click', selectHotspot);
-      centerMarker.on('click', selectHotspot);
-
-      const tooltipContent = `
-        <div class="map-tooltip">
-          <div class="tt-title">${hotspot.name}</div>
-          <div>${hotspot.city} · <span style="color:${color}">${tierLabel(hotspot.vulnerabilityGrade)}</span></div>
-          <div>${t('metric.lighting')} <b>${fmtNum(hotspot.luxLevel)} lux</b> · ${t('metric.pastAssault')} <b>${fmtNum(hotspot.pastSec354Incidents)}</b> · ${t('metric.stalking')} <b>${fmtNum(hotspot.reportedStalkingCount)}</b></div>
-          <div class="tt-note">${hotspot.primaryRiskFactors[0]}</div>
-        </div>
-      `;
-
-      polyline.bindTooltip(tooltipContent);
-      centerMarker.bindTooltip(tooltipContent);
-
-      this.layers.corridors.addLayer(glowLine);
-      this.layers.corridors.addLayer(polyline);
-      this.layers.hotspots.addLayer(centerMarker);
-      this.markers.set(`hotspot-${hotspot.id}`, centerMarker);
-    });
-  }
-
   // Render State-Level Bubble Choropleths (India)
   renderStateChoroplethBubbles() {
     this.layers.states.clearLayers();
 
     ALL_STATES_DATA.forEach(state => {
-      let color = '#10b981';
-      if (state.rate > 100) {
-        color = '#ef4444';
-      } else if (state.rate > 60) {
-        color = '#f59e0b';
-      }
+      const color = '#38bdf8';
 
       const radius = Math.min(Math.max(state.rate * 320, 16000), 65000);
 
@@ -594,95 +482,6 @@ export class SafeMapManager {
     });
   }
 
-  // Render Pink Booths, 112 SOS Call Poles & Police Outposts (India)
-  renderSafetyInfrastructure() {
-    this.layers.infrastructure.clearLayers();
-
-    SAFETY_INFRASTRUCTURE.forEach(item => {
-      const isPinkBooth = item.type.includes('Pink');
-      const isSOS = item.type.includes('SOS') || item.type.includes('Island');
-      const color = isPinkBooth ? '#ec4899' : (isSOS ? '#06b6d4' : '#3b82f6');
-
-      const icon = L.divIcon({
-        className: 'infra-pin-container',
-        html: `
-          <div class="infra-pin" style="--infra-color: ${color};">
-            <div class="infra-dot">
-              ${isPinkBooth ? `
-                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
-                  <path d="M19 14c1.49-1.46 3-3.21 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.76 0-3 .5-4.5 2-1.5-1.5-2.74-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4.05 3 5.5l7 7Z"/>
-                </svg>
-              ` : (isSOS ? `
-                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
-                  <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/>
-                </svg>
-              ` : `
-                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
-                  <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>
-                </svg>
-              `)}
-            </div>
-          </div>
-        `,
-        iconSize: [26, 26],
-        iconAnchor: [13, 13]
-      });
-
-      const marker = L.marker([item.lat, item.lng], { icon, zIndexOffset: 700 });
-
-      marker.on('click', () => {
-        this.onSelectEntity({ type: 'infrastructure', data: item });
-      });
-
-      marker.bindTooltip(`
-        <div class="map-tooltip">
-          <div class="tt-title">${item.name}</div>
-          <div>${item.type} · ${item.city}</div>
-          <div>${t('common.phone')} <b>${item.phone}</b></div>
-        </div>
-      `);
-
-      this.layers.infrastructure.addLayer(marker);
-    });
-  }
-
-  // Render Dark Spots and Illumination Audit Deficiencies (India)
-  renderDarkSpots() {
-    this.layers.darkspots.clearLayers();
-
-    DARK_SPOTS_AUDIT.forEach(spot => {
-      const icon = L.divIcon({
-        className: 'darkspot-pin-container',
-        html: `
-          <div class="darkspot-pin">
-            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="#f59e0b" stroke-width="2.5">
-              <path d="M9 18h6"/><path d="M10 22h4"/><path d="M12 2v1"/><path d="M12 15a4 4 0 1 0-4-4"/><line x1="2" y1="2" x2="22" y2="22"/>
-            </svg>
-          </div>
-        `,
-        iconSize: [24, 24],
-        iconAnchor: [12, 12]
-      });
-
-      const marker = L.marker([spot.lat, spot.lng], { icon, zIndexOffset: 600 });
-
-      marker.on('click', () => {
-        this.onSelectEntity({ type: 'darkspot', data: spot });
-      });
-
-      marker.bindTooltip(`
-        <div class="map-tooltip">
-          <div class="tt-title">${spot.name}</div>
-          <div>${t('entity.darkSpot')} · <b>${fmtNum(spot.lux)} lux</b></div>
-          <div>${spot.issue}</div>
-          <div class="tt-note">${spot.status}</div>
-        </div>
-      `);
-
-      this.layers.darkspots.addLayer(marker);
-    });
-  }
-
   // Police stations and hospitals near a point, from OpenStreetMap (works worldwide)
   renderNearbyPlaces(places) {
     this.nearbyPlaces = places || [];
@@ -725,43 +524,33 @@ export class SafeMapManager {
     });
   }
 
-  // Load and Render Community-Reported Unsafe Spots (stored on this device)
-  loadCrowdsourcedHazards() {
+  // Community reports (from the server and from this device). Each carries a status so it is never
+  // presented as a confirmed incident unless a moderator has reviewed it.
+  renderReports(reports) {
+    this.reports = reports || [];
     this.layers.crowdsourced.clearLayers();
-    let stored = [];
-    try {
-      stored = JSON.parse(localStorage.getItem(REPORTS_STORAGE_KEY) || '[]');
-    } catch (e) {
-      stored = [];
-    }
-
-    stored.forEach(hazard => {
+    for (const r of this.reports) {
+      const reviewed = r.status === 'verified' || r.status === 'resolved';
+      const local = r.local === true;
+      const cls = local ? 'local' : (reviewed ? 'reviewed' : 'unverified');
       const icon = L.divIcon({
         className: 'crowdsource-pin-container',
-        html: `
-          <div class="crowdsource-pin">
-            <div class="cs-dot"></div>
-          </div>
-        `,
+        html: `<div class="crowdsource-pin ${cls}"><div class="cs-dot"></div></div>`,
         iconSize: [22, 22],
         iconAnchor: [11, 11]
       });
-
-      const marker = L.marker([hazard.lat, hazard.lng], { icon });
-      const categoryKey = `report.cat.${hazard.category}`;
-      const category = t(categoryKey) === categoryKey ? escapeHtml(hazard.category) : t(categoryKey);
-
+      const marker = L.marker([r.lat, r.lng], { icon });
+      const label = local ? 'Saved on this device only' : (r.status === 'verified' ? 'Community report, reviewed' : r.status === 'resolved' ? 'Reported as resolved' : 'Community report, unverified');
       marker.bindTooltip(`
         <div class="map-tooltip">
-          <div class="tt-title">${t('legend.report')}</div>
-          <div>${category}${hazard.locationName ? ` · ${escapeHtml(hazard.locationName)}` : ''}</div>
-          ${hazard.description ? `<div>${escapeHtml(hazard.description)}</div>` : ''}
-          <div class="tt-note">${t('report.reportedOn', { date: fmtDate(hazard.timestamp) })}</div>
-        </div>
-      `);
-
+          <div class="tt-title">${escapeHtml(label)}</div>
+          <div>${escapeHtml(r.categoryLabel || r.category)}</div>
+          ${r.description ? `<div>${escapeHtml(r.description.slice(0, 140))}</div>` : ''}
+          <div class="tt-note">${escapeHtml(fmtDate(r.occurredAt || r.timestamp))}</div>
+        </div>`);
+      marker.on('click', () => this.onSelectReport?.(r));
       this.layers.crowdsourced.addLayer(marker);
-    });
+    }
   }
 
   showUserLocation(lat, lng, accuracyM) {
@@ -785,54 +574,40 @@ export class SafeMapManager {
     this.layers.userLocation.addLayer(L.marker([lat, lng], { icon, zIndexOffset: 1000 }).bindTooltip(t('map.youAreHere')));
   }
 
-  // Render an Active Commute Route Polyline (India presets)
-  drawCommuteRoute(route) {
+  // Draw real routes. routes: [{ coords: [[lat,lng],...], segments?: [{coords, status}] }]
+  // The selected route is drawn on top; its segments are coloured by recorded street lighting when known.
+  drawRoutes(routes, selected, { from, to, onPick } = {}) {
     this.layers.activeRoute.clearLayers();
-
-    const polyline = L.polyline(route.pathCoords, {
-      color: '#38bdf8',
-      weight: 6,
-      opacity: 0.95,
-      dashArray: '10, 5'
+    const bounds = [];
+    routes.forEach((r, i) => {
+      if (i === selected) return;
+      const line = L.polyline(r.coords, { color: '#71717a', weight: 6, opacity: 0.7 });
+      line.on('click', () => onPick?.(i));
+      line.bindTooltip(`Alternative ${i + 1}`, { sticky: true });
+      this.layers.activeRoute.addLayer(line);
     });
-
-    const glow = L.polyline(route.pathCoords, {
-      color: '#0ea5e9',
-      weight: 14,
-      opacity: 0.35
-    });
-
-    const startPoint = route.pathCoords[0];
-    const endPoint = route.pathCoords[route.pathCoords.length - 1];
-
-    const startIcon = L.divIcon({
-      className: 'route-terminal-pin start',
-      html: `<div class="term-pin green"><span>A</span></div>`,
-      iconSize: [26, 26],
-      iconAnchor: [13, 13]
-    });
-
-    const endIcon = L.divIcon({
-      className: 'route-terminal-pin end',
-      html: `<div class="term-pin crimson"><span>B</span></div>`,
-      iconSize: [26, 26],
-      iconAnchor: [13, 13]
-    });
-
-    const startMarker = L.marker(startPoint, { icon: startIcon }).bindTooltip(`<b>${t('routes.start')}</b> ${route.from}`);
-    const endMarker = L.marker(endPoint, { icon: endIcon }).bindTooltip(`<b>${t('routes.destination')}</b> ${route.to}`);
-
-    this.layers.activeRoute.addLayer(glow);
-    this.layers.activeRoute.addLayer(polyline);
-    this.layers.activeRoute.addLayer(startMarker);
-    this.layers.activeRoute.addLayer(endMarker);
-
-    const { left, bottom } = this.getInsets();
-    this.map.fitBounds(polyline.getBounds(), {
-      paddingTopLeft: [50 + left, 50],
-      paddingBottomRight: [50, 50 + bottom],
-      maxZoom: 14
-    });
+    const sel = routes[selected];
+    if (sel) {
+      this.layers.activeRoute.addLayer(L.polyline(sel.coords, { color: '#0ea5e9', weight: 12, opacity: 0.3, interactive: false }));
+      const colours = { lit: '#22c55e', unlit: '#f43f5e', unknown: '#38bdf8' };
+      if (sel.segments?.length) {
+        for (const seg of sel.segments) {
+          this.layers.activeRoute.addLayer(L.polyline(seg.coords, { color: colours[seg.status] || colours.unknown, weight: 6, opacity: 0.95, lineCap: 'butt', interactive: false }));
+        }
+      } else {
+        this.layers.activeRoute.addLayer(L.polyline(sel.coords, { color: colours.unknown, weight: 6, opacity: 0.95, interactive: false }));
+      }
+      bounds.push(...sel.coords);
+    }
+    const mk = (pt, letter, cls, label) => L.marker(pt, {
+      icon: L.divIcon({ className: 'route-terminal-pin', html: `<div class="term-pin ${cls}"><span>${letter}</span></div>`, iconSize: [26, 26], iconAnchor: [13, 13] })
+    }).bindTooltip(escapeHtml(label || ''));
+    if (from) this.layers.activeRoute.addLayer(mk(from.point, 'A', 'green', from.label));
+    if (to) this.layers.activeRoute.addLayer(mk(to.point, 'B', 'crimson', to.label));
+    if (bounds.length) {
+      const { left, bottom } = this.getInsets();
+      this.map.fitBounds(L.latLngBounds(bounds), { paddingTopLeft: [40 + left, 40], paddingBottomRight: [40, 40 + bottom], maxZoom: 16 });
+    }
   }
 
   clearActiveRoute() {

@@ -1,0 +1,46 @@
+# Render blueprint for a public demo of SafeMap (free plan).
+#
+# Deploy: open https://render.com/deploy?repo=https://github.com/alwaysalearner1234/SafeMap
+# or in Render choose New > Blueprint and pick this repository. No values need to be filled in.
+#
+# Free plan limits (https://render.com/docs/free):
+#   - the service sleeps after 15 minutes without visitors and takes about a minute to wake up;
+#   - the disk is not kept, so accounts, reports and other data are wiped on every restart, redeploy or sleep.
+#     The shared demo account is recreated on every start.
+# For real use, switch to the persistent setup at the bottom of this file.
+services:
+  - type: web
+    name: safemap
+    runtime: docker
+    plan: free
+    healthCheckPath: /api/config
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: DATA_DIR
+        value: /tmp/safemap-data   # the image's /data volume is not kept on the free plan either
+      - key: TRUST_PROXY
+        value: "1"
+      # Shared demo account shown on the sign-in screen (demo@safemap.app / safemap-demo-2026 by default)
+      - key: DEMO_MODE
+        value: "1"
+      # Render generates a random 256-bit base64 value: exactly what the server expects
+      - key: DATA_ENCRYPTION_KEY
+        generateValue: true
+      # PUBLIC_URL is not needed: the server uses Render's RENDER_EXTERNAL_URL.
+      # Optional, for password-reset emails: add SMTP_HOST, SMTP_USER, SMTP_PASS, SMTP_FROM in the dashboard.
+
+# Persistent setup (paid plan with a disk). Replace the service above with:
+#
+#  - type: web
+#    name: safemap
+#    runtime: docker
+#    plan: starter
+#    healthCheckPath: /api/config
+#    disk: { name: safemap-data, mountPath: /data, sizeGB: 1 }
+#    envVars:
+#      - { key: NODE_ENV, value: production }
+#      - { key: DATA_DIR, value: /data }
+#      - { key: TRUST_PROXY, value: "1" }
+#      - { key: DATA_ENCRYPTION_KEY, generateValue: true }
+#      - { key: ADMIN_EMAILS, sync: false }

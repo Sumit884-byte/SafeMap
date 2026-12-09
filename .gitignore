@@ -5,3 +5,15 @@ node_modules/
 dist/
 .npmcache/
 .DS_Store
+
+data/
+.env
+.env.*
+!.env.example
+test-results/
+*.db
+*.db-wal
+*.db-shm
+.vercel
+.env*
+!.env.example
